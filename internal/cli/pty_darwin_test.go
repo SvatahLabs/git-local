@@ -26,6 +26,7 @@ func openPTY(t *testing.T) (*os.File, *os.File) {
 		t.Fatal(err)
 	}
 	var name [128]byte
+	//lint:ignore SA1019 x/sys has no wrapper for TIOCPTYGNAME, which fills a 128-byte buffer; test-only.
 	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), uintptr(unix.TIOCPTYGNAME), uintptr(unsafe.Pointer(&name[0]))); errno != 0 {
 		t.Fatal(errno)
 	}
