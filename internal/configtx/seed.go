@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/SvatahLabs/git-local/internal/gitexec"
+	"github.com/SvatahLabs/git-local/internal/roles"
 	"github.com/SvatahLabs/git-local/internal/secureblob"
 	"github.com/SvatahLabs/git-local/internal/selection"
 	"github.com/SvatahLabs/git-local/internal/storage"
@@ -43,6 +44,10 @@ type SeedPlanner func(workspace.Context) (SeedPlan, error)
 type SeedResult struct {
 	WorkspaceID, TransactionID string
 	Warnings                   []string
+	// Identical and Kept are destination files under mirrored roles that
+	// were there before the seed: identical to the source's, or different
+	// and left for git local sync.
+	Identical, Kept []string
 }
 type seedJournal struct {
 	SchemaVersion  int                `json:"schemaVersion"`
@@ -254,8 +259,22 @@ func seed(ctx context.Context, r *gitexec.Runner, cwd string, planner SeedPlanne
 	if err != nil {
 		return result, err
 	}
+	// Files already in the destination are refused, except under mirrored
+	// roles (S6): there an identical file counts as seeded and a different one
+	// stays for git local sync, which merges it against the seed snapshot.
+	existing := false
 	if len(validated.Entries) != 0 {
-		return result, fmt.Errorf("%w: destination already has files inside the source selection", storage.ErrConflict)
+		set, e := s.readRoles()
+		if e != nil {
+			return result, e
+		}
+		mirrored := roles.Set{Roles: set.Paths(roles.Mirrored)}
+		for _, entry := range validated.Entries {
+			if _, ok := mirrored.Lookup(entry.Path); !ok {
+				return result, fmt.Errorf("%w: destination already has files inside the source selection", storage.ErrConflict)
+			}
+		}
+		existing = true
 	}
 	if len(plan.Files) == 0 && len(plan.Selection.Include) == 0 {
 		return result, errors.New("source selection is empty")
@@ -286,6 +305,32 @@ func seed(ctx context.Context, r *gitexec.Runner, cwd string, planner SeedPlanne
 		}
 		last = file.Path
 		names = append(names, file.Path)
+	}
+	if existing {
+		kept := plan.Files[:0]
+		names = names[:0]
+		for _, file := range plan.Files {
+			found, match, e := false, false, error(nil)
+			if file.PlainDigest == "" {
+				found, match, e = fileMatches(files, file, file.Path, nil, secureblob.Identity{})
+			} else if _, e = files.Lstat(file.Path); e == nil {
+				found = true
+			} else if os.IsNotExist(e) {
+				e = nil
+			}
+			switch {
+			case e != nil:
+				return result, e
+			case found && match:
+				result.Identical = append(result.Identical, file.Path)
+			case found:
+				result.Kept = append(result.Kept, file.Path)
+			default:
+				kept = append(kept, file)
+				names = append(names, file.Path)
+			}
+		}
+		plan.Files = kept
 	}
 	// One pass reads each directory once (see CheckRestorePaths).
 	if err := engine.CheckRestorePaths(names); err != nil {

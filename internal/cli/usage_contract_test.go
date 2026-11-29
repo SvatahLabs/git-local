@@ -57,6 +57,7 @@ var usageInvocations = map[string][][]string{
 	"git-local role clear":             {{"one", "two"}},
 	"git-local role list":              {{"extra"}},
 	"git-local role set":               {{"notes", "shared"}, {"notes"}},
+	"git-local sync":                   {{"extra"}},
 	"git-local restore":                {{"--source", "latest", "--workspace", "bad", "--", "notes"}},
 	"git-local show":                   {{"latest:notes", "extra"}},
 	"git-local status":                 {{"extra"}},

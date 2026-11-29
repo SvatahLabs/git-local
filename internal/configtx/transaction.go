@@ -219,7 +219,7 @@ func pendingError(id string) error {
 // is lost, a restore stopped at an edit or unknown staging bytes, a
 // committed transaction or a rollback in progress (GL-124).
 func (s *session) pendingError(id string) error {
-	for _, prefix := range []string{"config-", "seed-", "restore-"} {
+	for _, prefix := range []string{"config-", "seed-", "restore-", "sync-"} {
 		name := prefix + id + ".json"
 		if _, err := s.meta.Lstat("transactions/" + name); err != nil {
 			continue

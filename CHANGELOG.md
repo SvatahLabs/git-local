@@ -16,6 +16,15 @@ rebuilt distributable always gets a new patch version.
   unselected path and about a mirrored path Git tracks in any worktree. A
   repository without roles behaves as in 1.0.0. See
   [docs/agent-context.md](docs/agent-context.md).
+- `git local sync`: from a linked worktree, a journaled three-way merge of
+  mirrored paths with the main checkout. Both sides' insertions are kept;
+  other clashes keep main's version and leave a `<file>.conflict-<workspace>-<n>`
+  copy. Deletions and renames are carried; writes to main-only paths are
+  listed, never carried. Each side that changed is snapshotted. An
+  interrupted sync is finished or undone with `git local recover`.
+- `init --from main` no longer refuses existing destination files under
+  mirrored paths: identical files count as seeded and different ones are
+  merged by a sync. Files elsewhere in the selection still refuse.
 
 ## 1.0.0 (2026-10-19)
 

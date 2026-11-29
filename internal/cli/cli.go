@@ -19,6 +19,7 @@ import (
 	"github.com/SvatahLabs/git-local/internal/automatic"
 	"github.com/SvatahLabs/git-local/internal/backup"
 	"github.com/SvatahLabs/git-local/internal/configtx"
+	"github.com/SvatahLabs/git-local/internal/contextsync"
 	"github.com/SvatahLabs/git-local/internal/doctor"
 	"github.com/SvatahLabs/git-local/internal/encryption"
 	"github.com/SvatahLabs/git-local/internal/exclude"
@@ -125,7 +126,26 @@ func New(out, errOut io.Writer) *cobra.Command {
 			defer r.Close()
 			if seedFrom != "" {
 				result, err := seed.Run(c.Context(), r, cwd, seedFrom, append(seedPaths, args...))
-				if setJSON(c, map[string]any{"workspaceId": result.WorkspaceID, "transactionId": result.TransactionID, "source": seedFrom}, result.Warnings...) {
+				// Files that were already under mirrored paths and differ from the
+				// source's are merged at once, against the seed snapshot (S6).
+				var merged *contextsync.Result
+				if err == nil && len(result.Kept) > 0 {
+					synced, e := contextsync.Run(c.Context(), r, cwd, contextsync.Options{Inbound: true, Snapshot: true})
+					if e != nil {
+						err = fmt.Errorf("seeded local workspace %s, but merging the files already under mirrored paths failed: %w; run git local sync", result.WorkspaceID, e)
+					} else {
+						merged = &synced
+						result.Warnings = append(result.Warnings, synced.Warnings...)
+					}
+				}
+				data := map[string]any{"workspaceId": result.WorkspaceID, "transactionId": result.TransactionID, "source": seedFrom}
+				if len(result.Identical)+len(result.Kept) > 0 {
+					data["identical"], data["merged"] = append([]string{}, result.Identical...), append([]string{}, result.Kept...)
+				}
+				if merged != nil {
+					data["sync"] = merged
+				}
+				if setJSON(c, data, result.Warnings...) {
 					return err
 				}
 				for _, warning := range result.Warnings {
@@ -135,6 +155,14 @@ func New(out, errOut io.Writer) *cobra.Command {
 					return err
 				}
 				_, err = fmt.Fprintf(c.OutOrStdout(), "Initialized and seeded local workspace %s from %s.\n", result.WorkspaceID, seedFrom)
+				if err == nil && len(result.Identical) > 0 {
+					_, err = fmt.Fprintf(c.OutOrStdout(), "%d files under mirrored paths were already identical.\n", len(result.Identical))
+				}
+				if err == nil && merged != nil {
+					report := *merged
+					report.Warnings = nil // printed above
+					err = reportSync(c, report, nil)
+				}
 				return err
 			}
 			w, err := workspace.Init(c.Context(), r, cwd)
@@ -869,6 +897,7 @@ func New(out, errOut io.Writer) *cobra.Command {
 	root.AddCommand(overlayCommand())
 	root.AddCommand(deinitCommand())
 	root.AddCommand(roleCommand())
+	root.AddCommand(syncCommand())
 	var resume, rollback, abandon, list, discardRecovery bool
 	recover := &cobra.Command{Use: "recover <transaction-id> --resume|--rollback|--abandon", Short: "Resume, roll back or abandon an interrupted configuration, seed, restore, encryption or initialization transaction",
 		Args: func(_ *cobra.Command, args []string) error {
@@ -949,6 +978,10 @@ func New(out, errOut io.Writer) *cobra.Command {
 				return err
 			}
 			abandonHint := "if it can't be reconnected, git local recover " + args[0] + " --abandon gives the transaction up (see git local doctor)"
+			if kind == "sync" {
+				result, err := contextsync.Recover(c.Context(), r, cwd, args[0], rollback)
+				return reportSync(c, result, err)
+			}
 			if kind == "seed" {
 				result, err := seed.Recover(c.Context(), r, cwd, args[0], rollback)
 				err = recoveryKeyError(err, args[0], abandonHint)
@@ -1804,7 +1837,7 @@ func abandonTransaction(c *cobra.Command, r *gitexec.Runner, cwd, id string, dis
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("no transaction %s", id)
 		}
-	case "config", "seed":
+	case "config", "seed", "sync":
 		result, err = configtx.Abandon(c.Context(), r, cwd, id)
 	case "restore":
 		result, err = restore.Abandon(c.Context(), r, cwd, id)

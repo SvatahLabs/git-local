@@ -80,7 +80,7 @@ func TransactionKind(ctx context.Context, r *gitexec.Runner, cwd, id string) (st
 	}
 	defer s.close()
 	found := ""
-	for _, kind := range []string{"config", "restore", "seed"} {
+	for _, kind := range []string{"config", "restore", "seed", "sync"} {
 		for _, dir := range []string{"transactions/", "transactions/completed/"} {
 			_, e := s.meta.Lstat(dir + kind + "-" + id + ".json")
 			if e == nil {

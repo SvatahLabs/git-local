@@ -364,6 +364,8 @@ func pendingIn(meta *storage.Dir) ([]string, error) {
 			prefix = "restore-"
 		} else if strings.HasPrefix(name, "seed-") {
 			prefix = "seed-"
+		} else if strings.HasPrefix(name, "sync-") {
+			prefix = "sync-"
 		}
 		if !entry.Type().IsRegular() || !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".json") || !storage.ValidUUID(strings.TrimSuffix(strings.TrimPrefix(name, prefix), ".json")) {
 			return nil, fmt.Errorf("%w: unfinished or unknown transaction %q; initialization journals require git local init", storage.ErrConflict, name)

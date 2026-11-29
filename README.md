@@ -120,7 +120,8 @@ git local deinit                     # removes setup, keeps the private history
 - Run `git local auto install` in the main checkout so each new worktree
   starts with the selected files.
 - Experimental: give shared note folders a role with `git local role set`
-  so linked worktrees share them with the main checkout. See
+  and carry them between a linked worktree and the main checkout with
+  `git local sync`. See
   [agent context](docs/agent-context.md).
 
 ## Documentation
@@ -131,8 +132,8 @@ git local deinit                     # removes setup, keeps the private history
   and exit codes
 - [Install and remove](docs/install.md)
 - [Limits](docs/limits.md): size limits, platforms and filesystems
-- [Agent context](docs/agent-context.md) (experimental): roles for notes
-  shared between worktrees
+- [Agent context](docs/agent-context.md) (experimental): roles and sync for
+  notes shared between worktrees
 - [Changelog](CHANGELOG.md): changes and known limitations
 
 ## Status

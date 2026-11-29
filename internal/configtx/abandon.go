@@ -49,6 +49,12 @@ func Abandon(ctx context.Context, r *gitexec.Runner, cwd, id string) (AbandonRes
 			return result, s.pendingError(other)
 		}
 	}
+	if _, err := s.meta.Lstat(syncPath(id)); err == nil {
+		result.Kind = "sync"
+		return result, s.abandonSync(ctx, id)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return result, err
+	}
 	if _, err := s.meta.Lstat(seedPath(id)); err == nil {
 		result.Kind = "seed"
 		return s.abandonSeed(ctx, id, result)
@@ -476,7 +482,7 @@ func describeJournal(w *workspace.Context, common, meta *storage.Dir, name strin
 		return item
 	}
 	kind, id, ok := strings.Cut(strings.TrimSuffix(name, ".json"), "-")
-	if !strings.HasSuffix(name, ".json") || !ok || !storage.ValidUUID(id) || kind != "config" && kind != "seed" && kind != "restore" && kind != "encrypt" {
+	if !strings.HasSuffix(name, ".json") || !ok || !storage.ValidUUID(id) || kind != "config" && kind != "seed" && kind != "restore" && kind != "sync" && kind != "encrypt" {
 		return PendingJournal{ID: name, Kind: "unknown", Err: errors.New("unknown transaction file")}
 	}
 	item := PendingJournal{ID: id, Kind: kind, WorkspaceID: record.WorkspaceID, Direction: record.Direction, Outcome: record.Outcome, Err: readErr}
@@ -524,7 +530,7 @@ func JournalKind(ctx context.Context, r *gitexec.Runner, cwd, id string) (string
 		return "", err
 	}
 	defer common.Close()
-	for _, kind := range []string{"config", "seed", "restore", "encrypt", "init"} {
+	for _, kind := range []string{"config", "seed", "restore", "sync", "encrypt", "init"} {
 		if _, err := common.Lstat("gitlocal/transactions/completed/" + kind + "-" + id + ".json"); err == nil {
 			return kind, nil
 		} else if !errors.Is(err, os.ErrNotExist) {

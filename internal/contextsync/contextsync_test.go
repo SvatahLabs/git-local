@@ -1,0 +1,217 @@
+package contextsync
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/SvatahLabs/git-local/internal/configtx"
+	"github.com/SvatahLabs/git-local/internal/gitexec"
+	"github.com/SvatahLabs/git-local/internal/history"
+	"github.com/SvatahLabs/git-local/internal/roles"
+	"github.com/SvatahLabs/git-local/internal/seed"
+	"github.com/SvatahLabs/git-local/internal/storage"
+	"github.com/SvatahLabs/git-local/internal/testutil"
+	"github.com/SvatahLabs/git-local/internal/workspace"
+)
+
+var ctx = context.Background()
+
+func put(t *testing.T, root, p, content string) {
+	t.Helper()
+	full := filepath.Join(root, p)
+	if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func expect(t *testing.T, root, p, want string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, p))
+	if want == "" {
+		if !os.IsNotExist(err) {
+			t.Fatalf("%s exists: %q %v", p, data, err)
+		}
+		return
+	}
+	if err != nil || string(data) != want {
+		t.Fatalf("%s = %q %v, want %q", p, data, err, want)
+	}
+}
+
+// mainRepo selects .handovers (mirrored), ledger (main-only) and notes
+// (per-worktree) in an initialized main checkout with one snapshot.
+func mainRepo(t *testing.T) (*testutil.Repo, *gitexec.Runner) {
+	t.Helper()
+	repo := testutil.New(t)
+	repo.Commit()
+	g, err := gitexec.New(repo.RunnerEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { g.Close() })
+	if _, err = workspace.Init(ctx, g, repo.Root); err != nil {
+		t.Fatal(err)
+	}
+	put(t, repo.Root, ".handovers/page.md", "one\ntwo\nthree\n")
+	put(t, repo.Root, ".handovers/same.md", "same\n")
+	put(t, repo.Root, "ledger/rows.md", "row1\n")
+	put(t, repo.Root, "notes/n.md", "n\n")
+	if _, err = configtx.Change(ctx, g, repo.Root, true, ".handovers", "ledger", "notes"); err != nil {
+		t.Fatal(err)
+	}
+	for p, role := range map[string]string{".handovers": roles.Mirrored, "ledger": roles.MainOnly} {
+		if _, err = configtx.SetRole(ctx, g, repo.Root, p, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = history.Commit(ctx, g, repo.Root, "seed"); err != nil {
+		t.Fatal(err)
+	}
+	return repo, g
+}
+
+func worktree(t *testing.T, repo *testutil.Repo, name string) string {
+	t.Helper()
+	linked := filepath.Join(testutil.TempDir(t), name)
+	repo.Git("worktree", "add", "-qb", name, linked)
+	return linked
+}
+
+// S6: init --from main into a worktree that already has files under a
+// mirrored path. Identical files count as seeded; a different file is merged
+// against the seed snapshot by the first sync; a file only the worktree has
+// is carried to main. Before GL-154 the seed refused with "destination
+// already has files inside the source selection".
+func TestSeedMergesIntoExistingMirroredFiles(t *testing.T) {
+	repo, g := mainRepo(t)
+	linked := worktree(t, repo, "wt-a")
+	put(t, linked, ".handovers/same.md", "same\n")
+	put(t, linked, ".handovers/page.md", "one\ntwo\nthree\nhook copy edit\n")
+	put(t, linked, ".handovers/only-wt.md", "mine\n")
+	// main moves on after its snapshot
+	put(t, repo.Root, ".handovers/page.md", "zero\none\ntwo\nthree\n")
+	result, err := seed.Run(ctx, g, linked, "main", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(result.Identical, []string{".handovers/same.md"}) || !reflect.DeepEqual(result.Kept, []string{".handovers/page.md"}) {
+		t.Fatal(result)
+	}
+	expect(t, linked, "ledger/rows.md", "row1\n")
+	expect(t, linked, "notes/n.md", "n\n")
+	expect(t, linked, ".handovers/page.md", "one\ntwo\nthree\nhook copy edit\n")
+	synced, err := Run(ctx, g, linked, Options{Inbound: true, Snapshot: true, Writer: "agent-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(synced.Merged, []string{".handovers/page.md"}) || !reflect.DeepEqual(synced.Outbound, []string{".handovers/only-wt.md"}) || len(synced.Conflicts) != 0 {
+		t.Fatal(synced.SyncResult)
+	}
+	expect(t, repo.Root, ".handovers/page.md", "zero\none\ntwo\nthree\nhook copy edit\n")
+	expect(t, linked, ".handovers/page.md", "zero\none\ntwo\nthree\nhook copy edit\n")
+	expect(t, repo.Root, ".handovers/only-wt.md", "mine\n")
+	if synced.MainSnapshot == "" || synced.WorktreeSnapshot == "" {
+		t.Fatal("sides not snapshotted", synced)
+	}
+	entries, err := history.LogFiltered(ctx, g, repo.Root, "", 1, history.LogFilter{})
+	if err != nil || len(entries) != 1 || !strings.Contains(entries[0].Message, "sync: .handovers") || entries[0].Writer != "agent-a" {
+		t.Fatalf("%+v %v", entries, err)
+	}
+}
+
+// Files elsewhere in the selection still refuse, as in 1.0.0.
+func TestSeedStillRefusesExistingFilesOutsideMirroredRoles(t *testing.T) {
+	repo, g := mainRepo(t)
+	linked := worktree(t, repo, "wt-a")
+	put(t, linked, ".handovers/same.md", "same\n")
+	put(t, linked, "notes/n.md", "n\n")
+	if _, err := seed.Run(ctx, g, linked, "main", nil); !errors.Is(err, storage.ErrConflict) || !strings.Contains(err.Error(), "destination already has files inside the source selection") {
+		t.Fatal(err)
+	}
+}
+
+func TestMainOnlyWritesAreListedNeverCopied(t *testing.T) {
+	repo, g := mainRepo(t)
+	put(t, repo.Root, "ledger/gone.md", "gone\n")
+	if _, err := history.Commit(ctx, g, repo.Root, "more"); err != nil {
+		t.Fatal(err)
+	}
+	linked := worktree(t, repo, "wt-a")
+	if _, err := seed.Run(ctx, g, linked, "main", nil); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Run(ctx, g, linked, Options{Inbound: true})
+	if err != nil || len(result.MainOnlyWrites) != 0 {
+		t.Fatal(result, err)
+	}
+	put(t, linked, "ledger/rows.md", "row1\nrow from wt\n")
+	put(t, linked, "ledger/new.md", "new\n")
+	if err = os.Remove(filepath.Join(linked, "ledger/gone.md")); err != nil {
+		t.Fatal(err)
+	}
+	// main moves on: a worktree file equal to the seed is not a write
+	put(t, repo.Root, "ledger/gone.md", "gone\nedited in main\n")
+	put(t, repo.Root, "ledger/rows.md", "row1\nrow2\n")
+	put(t, linked, "ledger/rows.md", "row1\nrow from wt\n")
+	result, err = Run(ctx, g, linked, Options{Inbound: true})
+	want := []MainOnlyWrite{{"ledger/gone.md", "deleted"}, {"ledger/new.md", "added"}, {"ledger/rows.md", "modified"}}
+	if err != nil || !reflect.DeepEqual(result.MainOnlyWrites, want) {
+		t.Fatal(result.MainOnlyWrites, err)
+	}
+	expect(t, repo.Root, "ledger/new.md", "")
+	expect(t, repo.Root, "ledger/rows.md", "row1\nrow2\n")
+	expect(t, repo.Root, "ledger/gone.md", "gone\nedited in main\n")
+}
+
+func TestPerWorktreePathsAreNotCarried(t *testing.T) {
+	repo, g := mainRepo(t)
+	linked := worktree(t, repo, "wt-a")
+	if _, err := seed.Run(ctx, g, linked, "main", nil); err != nil {
+		t.Fatal(err)
+	}
+	put(t, linked, "notes/n.md", "changed\n")
+	if _, err := Run(ctx, g, linked, Options{Inbound: true}); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, repo.Root, "notes/n.md", "n\n")
+}
+
+func TestTwoWorktreesShareMirroredPaths(t *testing.T) {
+	repo, g := mainRepo(t)
+	a, b := worktree(t, repo, "wt-a"), worktree(t, repo, "wt-b")
+	for _, wt := range []string{a, b} {
+		if _, err := seed.Run(ctx, g, wt, "main", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(t, a, ".handovers/page.md", "one\ntwo\nthree\nfrom a\n")
+	put(t, b, ".handovers/page.md", "one\ntwo\nthree\nfrom b\n")
+	for _, wt := range []string{a, b, a, b} {
+		if _, err := Run(ctx, g, wt, Options{Inbound: true, Snapshot: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// b synced second: its insertion comes first, as in carrier.py
+	for _, root := range []string{repo.Root, a, b} {
+		expect(t, root, ".handovers/page.md", "one\ntwo\nthree\nfrom b\nfrom a\n")
+	}
+}
+
+func TestRunRejectsAnInvalidWriter(t *testing.T) {
+	repo, g := mainRepo(t)
+	linked := worktree(t, repo, "wt-a")
+	if _, err := seed.Run(ctx, g, linked, "main", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(ctx, g, linked, Options{Writer: "bad writer"}); err == nil {
+		t.Fatal("invalid writer accepted")
+	}
+}

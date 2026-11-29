@@ -4,7 +4,8 @@ Coding agents that work in linked worktrees keep notes for later sessions:
 handovers, learning pages, ledgers. With git-local those notes are selected
 paths, so mainline Git ignores them and git-local versions them. This page
 describes how a repository shares such notes between its main checkout and
-its linked worktrees.
+its linked worktrees: roles say which paths are shared, and `git local sync`
+carries them.
 
 Everything on this page is experimental. Commands, file formats and output
 may change in a later release. A repository that never sets a role behaves
@@ -82,3 +83,85 @@ git local role clear tracker
 
 `git local doctor` warns when a role names a path the main checkout doesn't
 select, and when Git tracks a mirrored path in any worktree.
+
+## 3. Sync
+
+3.1 `git local sync` runs in a linked worktree and merges its mirrored paths
+with the main checkout. It runs outside any agent sandbox: an agent writes
+only inside its own worktree, and the sync, started by the user or a session
+hook, writes the main checkout.
+
+3.2 At session start, run a full sync to bring main's notes into the
+worktree. While the agent runs, sync with `--outbound-only`: it carries the
+worktree's changes to main and never rewrites a file under the agent. At
+session end, run a full sync again. A tool that refuses to overwrite a file
+changed since it read it MAY sync both ways while running.
+
+3.3 Each file is merged three ways against the copy the last sync left on
+both sides. When both sides only inserted lines, both insertions are kept.
+Any other clash is a conflict: the main checkout keeps its version, the
+worktree's version is written to `<file>.conflict-<workspace>-<n>` in the
+main checkout and in the worktree, and the sync reports it. `<workspace>` is
+the worktree folder's name. Resolve a conflict by editing the file and
+deleting the copy; the next sync carries both.
+
+3.4 Deletions are carried: a file the last sync saw that one side removed is
+removed on the other side. Deleting a file the other side changed is a
+conflict that keeps the changed file. A rename is a delete plus an add.
+Nested folders are carried. A binary file (one holding a NUL byte) is
+carried when one side alone changed it; otherwise it is a conflict. Sync
+refuses a file over 16 MiB. It skips anything that isn't a regular file,
+such as a symbolic link, and refuses a path that is a regular file on one
+side and something else on the other. Conflict copies are never carried:
+the sync writes them to both checkouts itself.
+
+3.5 A write into the worktree is compare-and-swap: when the worktree file
+changed after the sync read it, that file is skipped and reported, and the
+next sync carries it.
+
+3.6 A worktree file under a main-only path that differs from the main
+checkout and from the seed is listed under main-only writes and never
+carried. Per-worktree paths are never read.
+
+3.7 Each side that changed is snapshotted with the writer ID given by
+`--writer` (default `git-local-sync`). `--no-snapshot` skips it.
+
+3.8 Each sync writes one journal. An interrupted sync is listed by
+`git local recover --list`; `recover <id> --resume` finishes it and
+`--rollback` restores both checkouts as they were, from either checkout. The
+copies the last sync left are kept in the worktree's private state; the
+first sync of a worktree seeded with `init --from main` uses the seed
+snapshot.
+
+3.9 `git local init --from main` into a worktree that already has files
+under a mirrored path keeps them: a file equal to main's counts as seeded,
+and a different file is merged by a sync that seeding runs, with the seed
+snapshot as the base. Files elsewhere in the selection still refuse.
+
+3.10 Sync refuses from the main checkout, when a mirrored path isn't
+selected in the main checkout or the worktree, and when a mirrored path is
+also an encrypted (sensitive) path.
+
+### Command
+
+```bash
+git local sync
+```
+
+```bash
+git local sync --outbound-only --writer agent-a
+```
+
+```bash
+git local sync --dry-run --json
+```
+
+## Appendix A: session hooks (informative)
+
+Tools that start and end sessions can run the sync for the user. For
+example, a Claude Code `SessionStart` hook and a `Stop` hook can each run
+`git local sync`, and a `PostToolUse` hook on file edits can run
+`git local sync --outbound-only`. A Codex or Gemini CLI session started from
+a shell can be wrapped the same way: a full sync before, polls with
+`--outbound-only` while it runs, and a full sync after. Sessions that no
+shell starts need the tool's own hooks to call the same commands.
