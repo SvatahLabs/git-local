@@ -3,7 +3,13 @@
 All notable changes to git-local. Versions follow `major.minor.patch`; a
 rebuilt distributable always gets a new patch version.
 
-## Unreleased
+## 1.1.0 (2026-11-29)
+
+Adds agent context: roles, sync, the session carrier (`git local run`) and
+the briefing (`git local context`), for notes shared between a main checkout
+and its linked worktrees. These commands are **experimental**: their
+behavior, file formats and output may change in a later release. A
+repository that sets no role behaves as in 1.0.0.
 
 ### Added (experimental)
 
@@ -69,6 +75,69 @@ rebuilt distributable always gets a new patch version.
   (`--ignore-seed-journal` goes on), and a symbolic-link folder in the way of
   the seed is named before anything is written. Files elsewhere
   in the selection still refuse.
+
+### Known limitations
+
+The known limitations of 1.0.0 still apply (see
+[1.0.0](#100-2026-10-19)). New in this release:
+
+- **Exit status through `git`:** started as `git local run`, `git-local`
+  runs as a child of `git`. A signal that reaches the `git` process (a kill
+  to its process ID, or a Ctrl-C in the terminal) is passed on to
+  `git-local`, which still stops the command, takes the last sync and saves
+  the report; but `git` then re-raises the signal, so the shell sees 128
+  plus the signal number instead of `run`'s status (143 instead of 0 after
+  a SIGTERM stops `--attach`). Under `nohup`, a hangup makes `git` exit 128
+  with "waitpid for git-local failed" while the command finishes normally.
+  A script that needs the status should call `git-local run` directly.
+- **Carrier:**
+  - A session that changes a selected file while `run --attach` takes its
+    first or last snapshot fails that snapshot ("captured file changed"). At
+    the start the checkout is skipped (with one checkout, `--attach` exits
+    3); at the stop the last sync is reported as failed and `--attach`
+    exits 3. The snapshots in between treat the same error as harmless.
+    When only some of the named checkouts can be attached, `--attach` exits
+    0 after its warnings.
+  - A last sync that waits for the repository lock (held by another
+    git-local command) can't be stopped by more Ctrl-C, SIGTERM or SIGHUP,
+    although section 4.8 of the agent context page says a second signal
+    ends `--attach` at once; only SIGQUIT or SIGKILL end it. It finishes
+    once the lock is free.
+  - After two quiet intervals `--attach` syncs inbound. A session quiet for
+    longer that then writes back a stale copy of a file can still replace an
+    edit made in the main checkout; the earlier version stays in the history.
+  - A signal sent to the whole process group (a background job, `timeout`,
+    systemd) reaches the command twice. Only an ignored SIGHUP or SIGINT is
+    kept ignored; an ignored SIGTERM isn't.
+  - A Ctrl-C ends `run` with status 130 instead of re-raising SIGINT, so a
+    calling shell doesn't see a signal death. A Ctrl-C between the first
+    sync and the command's start still starts the command. A failed last
+    sync turns the command's status 0 into 1.
+  - The report keeps every snapshot ID and isn't saved once it passes
+    1 MiB, so a long session at a short interval can lose its saved report.
+  - On Windows only Ctrl-C stops `--attach`; closing its console or logging
+    off ends it without a last sync. A user service that keeps `--attach`
+    running isn't included.
+- **Briefing (`git local context`):**
+  - A branch or worktree name longer than about 7.5 KiB pushes the header,
+    and so the briefing, past the 8 KiB cap. `--json` output isn't capped.
+  - Invisible format characters (zero-width space, soft hyphen, byte-order
+    mark, tag characters) in names and titles aren't folded, so a title can
+    hide text that an agent reads and a person doesn't see.
+  - Front matter that starts with a byte-order mark or holds `#` comment
+    lines is read as no front matter. An invalid `updated:` value sorts as
+    empty instead of falling back to the file's date, and entries with the
+    same date and kind are ordered by path.
+  - Each learning page is read up to 1 MiB for its newest date, even when
+    its front matter gives `updated:`, and there is no total read budget,
+    so a large notes folder slows the briefing. An unreadable folder is
+    counted as an unreadable file.
+- **Windows:** the 1.0.0 Windows limitations are unchanged (unverified
+  restore of read-only files and refusal of 8.3 short names, guards that
+  don't resolve short names in staged paths, key-file protection defects,
+  the lock taken during `deinit`), so Windows still isn't supported for
+  sensitive-file or backup keys. The agent-context commands haven't been
+  used on desktop Windows.
 
 ## 1.0.0 (2026-10-19)
 

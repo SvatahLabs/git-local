@@ -50,7 +50,7 @@ From a release:
 2. Check the download:
    `shasum -a 256 -c --ignore-missing SHA256SUMS`
 3. Install it on your `PATH` as `git-local`:
-   `install -m 755 git-local_v1.0.0_darwin_arm64 /usr/local/bin/git-local`
+   `install -m 755 git-local_v1.1.0_darwin_arm64 /usr/local/bin/git-local`
 4. On macOS, remove the download quarantine flag:
    `xattr -d com.apple.quarantine /usr/local/bin/git-local`
 5. Check it: `git local --version`

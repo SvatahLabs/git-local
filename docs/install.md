@@ -19,7 +19,7 @@ Windows) with execute permission. `SHA256SUMS` lists every artifact, so
 
 ```sh
 shasum -a 256 -c --ignore-missing SHA256SUMS   # macOS; sha256sum -c --ignore-missing SHA256SUMS on Linux
-install -m 755 git-local_v1.0.0_darwin_arm64 /usr/local/bin/git-local
+install -m 755 git-local_v1.1.0_darwin_arm64 /usr/local/bin/git-local
 git local --version
 ```
 
@@ -33,7 +33,7 @@ commit. Check it with the GitHub CLI before trusting the checksums:
 
 ```sh
 gh attestation verify SHA256SUMS --repo SvatahLabs/git-local
-gh attestation verify git-local_v1.0.0_darwin_arm64 --repo SvatahLabs/git-local
+gh attestation verify git-local_v1.1.0_darwin_arm64 --repo SvatahLabs/git-local
 ```
 
 macOS marks a downloaded binary as quarantined, and Gatekeeper refuses an
@@ -50,9 +50,9 @@ The macOS package installs a universal (Apple silicon and Intel) executable at
 configuration, no hooks, and it runs no repository commands.
 
 ```sh
-shasum -a 256 -c GitLocal-1.0.0-macos-universal.pkg.sha256
-pkgutil --payload-files GitLocal-1.0.0-macos-universal.pkg
-sudo installer -pkg GitLocal-1.0.0-macos-universal.pkg -target /
+shasum -a 256 -c GitLocal-1.1.0-macos-universal.pkg.sha256
+pkgutil --payload-files GitLocal-1.1.0-macos-universal.pkg
+sudo installer -pkg GitLocal-1.1.0-macos-universal.pkg -target /
 git local --version
 ```
 
