@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -73,6 +74,9 @@ type Options struct {
 	Branch   string
 	Worktree string
 	All      bool
+	// Unreadable counts the files the caller couldn't read, for the
+	// left-out line.
+	Unreadable int
 }
 
 // LeftOut counts what a briefing didn't list.
@@ -81,6 +85,7 @@ type LeftOut struct {
 	Archived   int `json:"archived"`
 	Older      int `json:"older"`
 	OverCap    int `json:"overCap"`
+	Unreadable int `json:"unreadable"`
 }
 
 // Briefing is a bounded index of context files. No file bodies.
@@ -97,8 +102,10 @@ type Briefing struct {
 }
 
 // Build composes a briefing from every handover and learning page found.
+// The current branch's group ranks authored handovers above mechanical ones;
+// an authored handover it can't hold is offered to the recent group.
 func Build(handovers, pages []Item, opts Options) Briefing {
-	b := Briefing{TrustRule: TrustRule, Branch: opts.Branch, Worktree: opts.Worktree, CurrentBranch: []Item{}, Recent: []Item{}, Learning: []Item{}}
+	b := Briefing{TrustRule: TrustRule, Branch: opts.Branch, Worktree: opts.Worktree, CurrentBranch: []Item{}, Recent: []Item{}, Learning: []Item{}, LeftOut: LeftOut{Unreadable: opts.Unreadable}}
 	var current, recent []Item
 	for _, h := range handovers {
 		switch {
@@ -112,8 +119,16 @@ func Build(handovers, pages []Item, opts Options) Briefing {
 			recent = append(recent, h)
 		}
 	}
-	current = newest(current, BranchCount, opts.All, &b.LeftOut.Older)
-	recent = newest(recent, RecentCount, opts.All, &b.LeftOut.Older)
+	current, over := newest(current, BranchCount, opts.All)
+	for _, h := range over {
+		if h.Kind == KindMechanical {
+			b.LeftOut.Older++
+			continue
+		}
+		recent = append(recent, h)
+	}
+	recent, over = newest(recent, RecentCount, opts.All)
+	b.LeftOut.Older += len(over)
 	var learning []Item
 	for _, p := range pages {
 		if p.Archived && !opts.All {
@@ -134,10 +149,14 @@ func Build(handovers, pages []Item, opts Options) Briefing {
 
 func readme(i Item) bool { return strings.HasSuffix(i.Path, "/README.md") }
 
-// newest orders items active first, then newest first, and keeps limit.
-func newest(items []Item, limit int, all bool, older *int) []Item {
+// newest orders items authored first, then active, then newest, and returns
+// the first limit (all of them with all) and the rest.
+func newest(items []Item, limit int, all bool) ([]Item, []Item) {
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
+		if (a.Kind == KindMechanical) != (b.Kind == KindMechanical) {
+			return b.Kind == KindMechanical
+		}
 		if (a.Status == "active") != (b.Status == "active") {
 			return a.Status == "active"
 		}
@@ -147,10 +166,9 @@ func newest(items []Item, limit int, all bool, older *int) []Item {
 		return a.Path > b.Path
 	})
 	if !all && len(items) > limit {
-		*older += len(items) - limit
-		items = items[:limit]
+		return items[:limit], items[limit:]
 	}
-	return items
+	return items, nil
 }
 
 // fit keeps what the cap allows, the current branch's handovers first, then
@@ -162,14 +180,14 @@ func (b *Briefing) fit(current, recent, learning []Item) {
 		kept   *[]Item
 	}{
 		{b.currentHeader(), current, &b.CurrentBranch},
-		{"Recent handovers, any branch (active first, then newest):", recent, &b.Recent},
+		{"Recent handovers, any branch (authored first, then active, then newest):", recent, &b.Recent},
 		{"Learning pages (read the ones that apply; never whole folders):", learning, &b.Learning},
 	}
 	// Reserve the first line, every header and the left-out line.
 	bytes, lines := len(TrustRule)+1, 1
 	for _, g := range groups {
 		if len(g.items) > 0 {
-			bytes, lines = bytes+len(g.header)+1, lines+1
+			bytes, lines = bytes+len(g.header)+1, lines+lineCount(g.header)
 		}
 	}
 	const leftOutReserve = 240
@@ -180,12 +198,13 @@ func (b *Briefing) fit(current, recent, learning []Item) {
 	}
 	for _, g := range []int{0, 2, 1} {
 		for i, item := range groups[g].items {
-			n := len(line(item)) + 1
-			if bytes+n > CapBytes || lines+1 > CapLines {
+			l := line(item)
+			n, k := len(l)+1, lineCount(l)
+			if bytes+n > CapBytes || lines+k > CapLines {
 				b.LeftOut.OverCap++
 				continue
 			}
-			bytes, lines = bytes+n, lines+1
+			bytes, lines = bytes+n, lines+k
 			keep[g][i] = true
 		}
 	}
@@ -215,12 +234,12 @@ func (b *Briefing) fit(current, recent, learning []Item) {
 func (b *Briefing) currentHeader() string {
 	var which []string
 	if b.Branch != "" {
-		which = append(which, "branch "+b.Branch)
+		which = append(which, "branch "+fold(b.Branch))
 	}
 	if b.Worktree != "" {
-		which = append(which, "worktree "+b.Worktree)
+		which = append(which, "worktree "+fold(b.Worktree))
 	}
-	return "Handovers for " + strings.Join(which, " or ") + " (active first, then newest):"
+	return "Handovers for " + strings.Join(which, " or ") + " (authored first, then active, then newest):"
 }
 
 func (l LeftOut) text() string {
@@ -228,7 +247,7 @@ func (l LeftOut) text() string {
 	for _, p := range []struct {
 		n    int
 		what string
-	}{{l.Mechanical, "mechanical handovers of other branches"}, {l.Archived, "files in archive/ folders"}, {l.Older, "older handovers"}, {l.OverCap, fmt.Sprintf("entries over the %d KiB, %d-line cap", CapBytes>>10, CapLines)}} {
+	}{{l.Mechanical, "mechanical handovers of other branches"}, {l.Archived, "files in archive/ folders"}, {l.Older, "older handovers"}, {l.OverCap, fmt.Sprintf("entries over the %d KiB, %d-line cap", CapBytes>>10, CapLines)}, {l.Unreadable, "unreadable files"}} {
 		if p.n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.what))
 		}
@@ -239,22 +258,23 @@ func (l LeftOut) text() string {
 	return "Left out: " + strings.Join(parts, ", ") + ". List the folders to see them."
 }
 
-// line is one entry: date, path, status or area, writer and title.
+// line is one entry: date, path, status or area, writer and title, each
+// folded to one line.
 func line(i Item) string {
 	var tags []string
 	for _, tag := range []string{i.Status, i.Area} {
 		if tag != "" {
-			tags = append(tags, tag)
+			tags = append(tags, fold(tag))
 		}
 	}
 	if i.Kind == KindMechanical {
 		tags = append(tags, KindMechanical)
 	}
-	writer := i.Writer
+	writer := fold(i.Writer)
 	if writer == "" {
 		writer = "unknown"
 	}
-	s := "- " + i.Updated + " " + i.Path
+	s := "- " + fold(i.Updated) + " " + fold(i.Path)
 	if len(tags) > 0 {
 		s += " [" + strings.Join(tags, ", ") + "]"
 	}
@@ -265,7 +285,22 @@ func line(i Item) string {
 	return s
 }
 
-func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+// fold replaces every character that could break or disguise a line (control
+// characters, line and paragraph separators, bidirectional overrides) with a
+// space, so a context file's values can't forge a briefing line.
+func fold(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Bidi_Control) {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(fold(s)), " ") }
+
+// lineCount is how many lines s takes in the text.
+func lineCount(s string) int { return strings.Count(s, "\n") + 1 }
 
 func shorten(s string) string {
 	if utf8.RuneCountInString(s) <= titleRunes {

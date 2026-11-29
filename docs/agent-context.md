@@ -347,23 +347,30 @@ changing settings or credentials).
 
 6.3 It lists, in this order:
 
-1. handovers for the current branch, or whose `worktree` is this checkout
-   (`--branch <name>` picks another branch): `status: active` first, then
-   newest, at most 10, mechanical ones included;
-2. recent handovers of any branch, active first, then newest, at most 30,
-   without mechanical ones;
+1. handovers for the current branch, or, in a linked worktree, whose
+   `worktree` is this checkout (`--branch <name>` picks another branch):
+   authored ones first, then `status: active`, then newest, at most 10,
+   mechanical ones included;
+2. recent handovers of any branch, in the same order, at most 30, without
+   mechanical ones; an authored handover of the current branch that the
+   first group can't hold is listed here;
 3. the learning pages, `README.md` first.
 
 Files in nested `archive/` folders are left out. `--all` keeps mechanical
 handovers and archived files and lifts the counts of 10 and 30.
 
-6.4 The briefing is at most 8 KiB and 120 lines. When the cap cuts it, the
-current branch's handovers are kept first, then the learning index, then
-recent handovers. A last line says how many entries were left out and why
-(mechanical, archived, older, over the cap).
+6.4 The briefing is at most 8 KiB and 120 lines. Every value is printed on
+one line: control characters, line separators and bidirectional overrides
+in a file's name or front matter become spaces, so a context file can't add
+lines of its own. When the cap cuts it, the current branch's handovers are
+kept first, then the learning index, then recent handovers. A last line
+says how many entries were left out and why (mechanical, archived, older,
+over the cap, unreadable). A file that can't be read is left out and
+counted; one that vanishes during the listing is skipped.
 
 6.5 Dates, titles, branches and kinds come from front matter, with the
-fallbacks in section 5.4. A writer comes from the newest 200 snapshots of
+fallbacks in section 5.4. A handover's are read from its first 8 KiB; a
+learning page's newest `updated:` line from its first MiB. A writer comes from the newest 200 snapshots of
 this workspace (`unknown` when none of them changed the file). Without
 git-local in the repository it still lists the files, with unknown writers
 and a warning.
@@ -372,7 +379,8 @@ and a warning.
 `currentBranch`, `recent` and `learning` (items with `path`, `updated`,
 `title`, `writer`, `frontMatter`, and `topic`, `branch`, `worktree`,
 `status`, `kind` or `area` when set), and `leftOut` (`mechanical`,
-`archived`, `older`, `overCap`).
+`archived`, `older`, `overCap`, `unreadable`). JSON values are as read, not
+folded.
 
 ### Command
 

@@ -23,6 +23,10 @@ const (
 // heading and a recorded branch row sit in its head.
 const HeadLimit = 8 << 10
 
+// PageLimit is how much of a learning page a reader takes its newest
+// "updated:" line from.
+const PageLimit = 1 << 20
+
 // Field is one front matter line.
 type Field struct {
 	Key   string `json:"key"`
@@ -169,10 +173,10 @@ type Page struct {
 
 var updatedLine = regexp.MustCompile(`(?m)^updated:[ \t]*(\d{4}-\d{2}-\d{2})[ \t\r]*$`)
 
-// ReadPage reads a learning page named name (<area>-<topic>.md) from the head
-// of its content. Without front matter: the area is the name up to the first
-// "-" (index for README.md), the date the newest "updated:" line in the head,
-// else modified.
+// ReadPage reads a learning page named name (<area>-<topic>.md) from its
+// content (the first PageLimit bytes). Without front matter: the area is the
+// name up to the first "-" (index for README.md), the date the newest
+// "updated:" line, else modified.
 func ReadPage(name string, head []byte, modified time.Time) Page {
 	f, ok := Parse(head)
 	body := head

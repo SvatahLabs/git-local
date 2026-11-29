@@ -58,19 +58,23 @@ func printBriefing(c *cobra.Command, r *gitexec.Runner, cwd, branch string, all 
 	opts := contextfile.Options{Branch: strings.TrimPrefix(branch, "refs/heads/"), All: all}
 	if branch == "" {
 		opts.Branch = strings.TrimPrefix(w.Branch, "refs/heads/")
+		// A linked worktree is one session's checkout; the main checkout
+		// switches branches, so there only the branch scopes the briefing.
 		mainRoot := filepath.Dir(w.Common)
-		if rel, err := filepath.Rel(filepath.Dir(mainRoot), w.Root); err == nil && !strings.HasPrefix(rel, "..") {
+		if rel, err := filepath.Rel(filepath.Dir(mainRoot), w.Root); err == nil && !strings.HasPrefix(rel, "..") && filepath.Clean(w.Admin) != filepath.Clean(w.Common) {
 			opts.Worktree = filepath.ToSlash(rel)
 		}
 	}
-	handovers, err := contextItems(w.Root, handoverFolder, writers, func(name string, head []byte, info fs.FileInfo) contextfile.Item {
+	handovers, err := contextItems(w.Root, handoverFolder, contextfile.HeadLimit, writers, &opts.Unreadable, func(name string, head []byte, info fs.FileInfo) contextfile.Item {
 		return contextfile.HandoverItem("", contextfile.ReadHandover(name, head, info.ModTime()))
 	})
 	if err != nil {
 		return err
 	}
-	pages, err := contextItems(w.Root, learningFolder, writers, func(name string, head []byte, info fs.FileInfo) contextfile.Item {
-		return contextfile.PageItem("", contextfile.ReadPage(name, head, info.ModTime()))
+	// A learning page's date is its newest updated: line, which may be past
+	// the head.
+	pages, err := contextItems(w.Root, learningFolder, contextfile.PageLimit, writers, &opts.Unreadable, func(name string, page []byte, info fs.FileInfo) contextfile.Item {
+		return contextfile.PageItem("", contextfile.ReadPage(name, page, info.ModTime()))
 	})
 	if err != nil {
 		return err
@@ -86,27 +90,38 @@ func printBriefing(c *cobra.Command, r *gitexec.Runner, cwd, branch string, all 
 	return err
 }
 
-// contextItems reads the head of every Markdown file under root/folder.
-// Symbolic links are skipped; a missing folder has no items.
-func contextItems(root, folder string, writers map[string]string, read func(string, []byte, fs.FileInfo) contextfile.Item) ([]contextfile.Item, error) {
+// contextItems reads up to limit bytes of every Markdown file under
+// root/folder. Symbolic links are skipped; a missing folder has no items. A
+// file or folder that vanished during the walk is skipped, and one that can't
+// be read is skipped and counted in unreadable, so other sessions writing
+// their notes never fail a briefing.
+func contextItems(root, folder string, limit int, writers map[string]string, unreadable *int, read func(string, []byte, fs.FileInfo) contextfile.Item) ([]contextfile.Item, error) {
 	var items []contextfile.Item
+	skip := func(err error) {
+		if !errors.Is(err, fs.ErrNotExist) {
+			*unreadable++
+		}
+	}
 	err := filepath.WalkDir(filepath.Join(root, folder), func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) && path == filepath.Join(root, folder) {
+			skip(err)
+			if path == filepath.Join(root, folder) {
 				return fs.SkipAll
 			}
-			return err
+			return nil
 		}
 		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".md") {
 			return nil
 		}
 		info, err := entry.Info()
 		if err != nil {
-			return err
+			skip(err)
+			return nil
 		}
-		head, err := readHead(path)
+		head, err := readHead(path, limit)
 		if err != nil {
-			return err
+			skip(err)
+			return nil
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
@@ -122,13 +137,16 @@ func contextItems(root, folder string, writers map[string]string, read func(stri
 	return items, err
 }
 
-func readHead(path string) ([]byte, error) {
+func readHead(path string, limit int) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	head := make([]byte, contextfile.HeadLimit)
+	if info, err := f.Stat(); err == nil && info.Size() < int64(limit) {
+		limit = int(info.Size()) + 1
+	}
+	head := make([]byte, limit)
 	n, err := io.ReadFull(f, head)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, err

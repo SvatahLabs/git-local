@@ -49,10 +49,12 @@ rebuilt distributable always gets a new patch version.
   page.
 - `git local context [--branch <name>] [--all]`: a bounded index (8 KiB,
   120 lines) of the checkout's handovers and learning pages, the trust rule
-  first: the current branch's handovers, recent authored ones of any branch
-  and the learning index, each with its date and the writer of its last
-  snapshot. Mechanical handovers of other branches and `archive/` folders
-  are left out unless `--all`; a last line counts what was left out.
+  first: the current branch's handovers (authored before mechanical),
+  recent authored ones of any branch and the learning index, each with its
+  date and the writer of its last snapshot, on one line each whatever the
+  front matter holds. Mechanical handovers of other branches, `archive/`
+  folders and unreadable files are left out (the first two unless `--all`);
+  a last line counts what was left out.
 - `init --from main` into a linked worktree no longer refuses existing
   destination files under mirrored paths: identical files count as seeded
   (and keep the seed snapshot as their base), and a sync merges a different
