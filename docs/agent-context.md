@@ -269,6 +269,57 @@ git local run --attach --writer app-sessions ../wt-1 ../wt-2
 git local run --interval 10s --json -- ./scripts/agent-session.sh
 ```
 
+## 5. Front matter
+
+5.1 A handover or learning page MAY start with front matter: `key: value`
+lines between two `---` lines, the first line of the file being `---`.
+Values are plain text, or quoted with `"` or `'` when they hold a colon or
+start with a quote. Every key is optional, and readers keep keys they don't
+know.
+
+5.2 Handovers (files under `.handovers/`, named `YYYY-MM-DD-<topic>.md`):
+
+| Key | Values |
+| --- | --- |
+| `topic` | short slug, as in the file name |
+| `branch` | the branch the session worked on |
+| `worktree` | the checkout path, relative to the main checkout's parent |
+| `status` | `active`, `done` or `superseded` |
+| `kind` | `authored` (the default) or `mechanical` (written by a tool, for example before a context compaction) |
+| `updated` | ISO date, `YYYY-MM-DD` |
+
+```markdown
+---
+topic: carrier
+branch: wave-13
+worktree: GitLocal
+status: active
+kind: authored
+updated: 2026-11-29
+---
+# Wave 13: carrier
+```
+
+5.3 Learning pages (files under `continuous-learning/`, named
+`<area>-<topic>.md`, with a `README.md` index): `area` and `updated`. An
+entry MAY carry its own `updated: YYYY-MM-DD` line under its heading.
+
+5.4 Without front matter, or when a key is missing, readers fall back:
+
+- the date from the file name's `YYYY-MM-DD` prefix (else the file's
+  modification date); for a learning page, the newest `updated:` line,
+  else the modification date;
+- the topic from the file name, without the date, an `HHMM` time and a
+  `-compact` suffix;
+- the title from the first Markdown heading;
+- the branch from a `| Branch / HEAD | `name` |` table row;
+- `kind: mechanical` for a file named `*-compact.md`, else `authored`;
+- the area from the page name up to its first `-` (`index` for
+  `README.md`).
+
+A block that isn't closed, or holds a line that isn't `key: value`, counts
+as no front matter. Files written before this section keep working.
+
 ## Appendix A: session hooks (informative)
 
 Tools that start and end sessions can run the sync for the user. For

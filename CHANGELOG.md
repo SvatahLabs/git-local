@@ -39,6 +39,12 @@ rebuilt distributable always gets a new patch version.
   stops carrying a worktree that is removed, and takes a last full sync on a
   stop signal. A user service (launchd, systemd) to keep it running isn't
   included yet.
+- Front matter for handovers and learning pages (`topic`, `branch`,
+  `worktree`, `status`, `kind`, `updated`; `area`, `updated`), with
+  fallbacks for files that have none: the date from the file name, the title
+  from the first heading, the branch from a recorded `Branch / HEAD` row, and
+  `*-compact.md` counted as mechanical. See section 5 of the agent context
+  page.
 - `init --from main` into a linked worktree no longer refuses existing
   destination files under mirrored paths: identical files count as seeded
   (and keep the seed snapshot as their base), and a sync merges a different
