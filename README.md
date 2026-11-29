@@ -55,6 +55,11 @@ From a release:
    `xattr -d com.apple.quarantine /usr/local/bin/git-local`
 5. Check it: `git local --version`
 
+To stay on 1.0.0, take the same files from the
+[v1.0.0 release](https://github.com/SvatahLabs/git-local/releases/tag/v1.0.0);
+their names carry `v1.0.0`. Before upgrading or going back, read
+[upgrade and downgrade](docs/install.md#upgrade-and-downgrade).
+
 From source (needs Go 1.26.9 or later):
 
 ```sh
@@ -142,7 +147,9 @@ git local deinit                     # removes setup, keeps the private history
 
 ## Status
 
-Version 1.0.0 is not released yet.
+This is version 1.1.0. It adds the agent-context commands (`role`, `sync`,
+`run`, `context`), which are experimental; version 1.0.0 is the previous
+release.
 
 - Tested on macOS on Apple silicon.
 - CI builds and tests on Linux, macOS and Windows.

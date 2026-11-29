@@ -25,6 +25,13 @@ git local --version
 
 `--version` names the release and the source commit it was built from.
 
+Every release stays on its own page. To install 1.0.0 instead (it lacks the
+experimental agent-context commands), take the files from the
+[v1.0.0 release](https://github.com/SvatahLabs/git-local/releases/tag/v1.0.0)
+and use the names they carry there, with `v1.0.0` in place of `v1.1.0` in
+the commands on this page. Read [upgrade and
+downgrade](#upgrade-and-downgrade) before moving a repository between them.
+
 The binaries and the package aren't code-signed. What is signed is the
 release's provenance: the release workflow attests `SHA256SUMS` and every
 artifact it lists through GitHub artifact attestations (Sigstore, keyless),
@@ -62,6 +69,40 @@ with `installer` as shown, which doesn't consult Gatekeeper. A later version
 replaces it (package identifier `com.svatah.git-local`; test builds before
 1.0 used `org.gitlocal.cli`). Use `git-local --help` for help: Git may route
 `git local --help` to its manual-page lookup.
+
+## Upgrade and downgrade
+
+**From 1.0.0 to 1.1.0:** replace the executable; there is no migration step.
+A repository set up by 1.0.0 keeps working as it did, and nothing changes
+until you use the experimental commands (`role`, `sync`, `run`, `context`;
+see [agent context](agent-context.md)). A repository that sets no role
+behaves as in 1.0.0. As with any upgrade, use the same version in every
+worktree and on every machine that shares a repository.
+
+**From 1.1.0 back to 1.0.0:** a repository where the agent-context commands
+never ran can go back as it is. Once they have run, 1.1.0 leaves state that
+1.0.0 doesn't know:
+
+- `roles.json` (while any role is set): 1.0.0's `init`, `init --from` and
+  `backup push` refuse with "unknown or symlinked extension state
+  roles.json" or "isn't part of a backup", and its `backup restore` refuses
+  a backup made by 1.1.0 that holds roles. Clearing every role with 1.1.0's
+  `git local role clear` removes the file.
+- Journals of finished syncs and role changes (written by `sync`, by `run` in
+  a linked worktree, with or without roles, and by `role set` and `role
+  clear`): 1.0.0's `doctor` reports them as unknown or invalid journals and
+  exits 3. They are records of finished work, not pending recovery; 1.1.0's
+  `doctor` accepts them.
+- An unfinished sync or role change: 1.0.0 doesn't know how to finish it and
+  refuses commands that check for pending work. Run `git local recover
+  --list` with 1.1.0 and finish or undo each one before going back.
+
+Run reports (`runs/`) and sync bases in the private state are ignored by
+1.0.0. With those limits, 1.0.0's `status`, `commit`, `log`, `diff`,
+`restore`, `track`, `untrack` and `deinit` work in such a repository; files
+under mirrored paths become ordinary per-worktree files again, and nothing is
+carried until 1.1.0 runs `sync` again. Moving back to 1.1.0 later picks up
+the roles and the sync state where they were.
 
 ## Build from source
 

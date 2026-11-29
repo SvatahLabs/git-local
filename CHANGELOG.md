@@ -76,6 +76,18 @@ repository that sets no role behaves as in 1.0.0.
   the seed is named before anything is written. Files elsewhere
   in the selection still refuse.
 
+### Upgrading from 1.0.0
+
+- Replace the executable in every worktree and on every machine that shares
+  a repository; there is no migration step. A repository that sets no role
+  behaves as in 1.0.0.
+- Going back to 1.0.0 after using the new commands has limits: while a role
+  is set, 1.0.0's `init` and `backup push` refuse `roles.json`; journals of
+  finished syncs and role changes make 1.0.0's `doctor` exit 3; and an
+  unfinished sync or role change must be finished with 1.1.0's `recover`
+  first. See
+  [upgrade and downgrade](docs/install.md#upgrade-and-downgrade).
+
 ### Known limitations
 
 The known limitations of 1.0.0 still apply (see
