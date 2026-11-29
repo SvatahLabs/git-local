@@ -83,7 +83,7 @@ func ReadDiagnostic(ctx context.Context, r *gitexec.Runner, cwd string, fn func(
 	d.Journals, d.JournalErr = s.inspectJournals()
 	d.OrphanSeedLists, d.OrphanErr = s.orphanSeedLists()
 	d.Roles, d.RolesErr = s.readRoles()
-	if main, _, ok := s.mainSource(); ok {
+	if main, _, ok := s.mainSource(ctx); ok {
 		if state, e := main.state(); e == nil {
 			d.MainSelection = &state
 		}

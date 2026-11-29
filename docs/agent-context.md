@@ -77,7 +77,9 @@ git local role clear tracker
   selected in the main checkout: track it there first. A role can't sit inside
   another role's folder. Paths are relative to the current directory and may
   be given from any worktree.
-- `role clear <path>` removes a role; the path is per-worktree again.
+- `role clear <path>` removes a role; the path is per-worktree again. A path
+  inside another role's folder has no role of its own, so clearing it is
+  refused: clear the folder's role.
 - `role list` prints each role, its kind (file or directory) and its path.
 - Each command accepts `--json`.
 

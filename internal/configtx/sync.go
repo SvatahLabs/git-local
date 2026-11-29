@@ -254,11 +254,11 @@ type syncSetup struct {
 	main, wt         *storage.Dir
 }
 
-func (s *session) syncSetup() (*syncSetup, error) {
+func (s *session) syncSetup(ctx context.Context) (*syncSetup, error) {
 	if cleanRoot(s.w.Admin) == cleanRoot(s.w.Common) {
 		return nil, fmt.Errorf("%w: run git local sync in a linked worktree; the main checkout holds the canonical copy", storage.ErrConflict)
 	}
-	main, record, ok := s.mainSource()
+	main, record, ok := s.mainSource(ctx)
 	if !ok {
 		return nil, fmt.Errorf("%w: sync needs the main checkout's workspace; run git local init in the main checkout (a bare repository has none)", storage.ErrConflict)
 	}
@@ -386,7 +386,7 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 	if len(pending) > 0 {
 		return result, s.pendingError(pending[0])
 	}
-	setup, err := s.syncSetup()
+	setup, err := s.syncSetup(ctx)
 	if err != nil {
 		return result, err
 	}
@@ -1174,7 +1174,7 @@ func ReadSyncInfo(ctx context.Context, r *gitexec.Runner, cwd string) (SyncInfo,
 		return SyncInfo{}, err
 	}
 	defer s.close()
-	setup, err := s.syncSetup()
+	setup, err := s.syncSetup(ctx)
 	if err != nil {
 		return SyncInfo{}, err
 	}

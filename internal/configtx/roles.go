@@ -65,9 +65,35 @@ func decodeRoles(im Image) (roles.Set, error) {
 }
 
 // mainSource returns the active workspace of the main checkout: the one whose
-// administrative directory is the common Git directory. A bare repository's
-// worktrees have none.
-func (s *session) mainSource() (Source, workspace.Record, bool) {
+// identity file is in the common Git directory, with the root Git registers
+// for it now, since a repository folder can move after init. A bare
+// repository's worktrees have none.
+func (s *session) mainSource(ctx context.Context) (Source, workspace.Record, bool) {
+	var id workspace.Identity
+	if err := s.common.ReadJSON("gitlocal-workspace.json", &id); err == nil && id.RepositoryID == s.w.RepositoryID {
+		for _, src := range s.sources {
+			if src.ID != id.WorkspaceID {
+				continue
+			}
+			record, err := src.record()
+			if err != nil || record.State != "active" {
+				break
+			}
+			if cleanRoot(record.Admin) == cleanRoot(s.w.Common) {
+				return src, record, true
+			}
+			root := s.w.Root
+			if cleanRoot(s.w.Admin) != cleanRoot(s.w.Common) {
+				roots, e := workspace.RegisteredRoots(ctx, s.r, s.w)
+				if e != nil || len(roots) == 0 {
+					break
+				}
+				root = roots[0]
+			}
+			record.Admin, record.Root = s.w.Common, root
+			return src, record, true
+		}
+	}
 	return mainOf(s.sources, s.w.Common)
 }
 
@@ -142,10 +168,13 @@ func changeRole(ctx context.Context, r *gitexec.Runner, cwd, arg, role string, f
 	var next roles.Set
 	operation := "role-clear"
 	if role == "" {
+		if e, ok := current.Lookup(p); ok && e.Path != p {
+			return result, fmt.Errorf("%w: %q has no role of its own; it is inside %q (%s); clear that path instead", storage.ErrConflict, p, e.Path, e.Role)
+		}
 		next, err = current.With(p, nil)
 	} else {
 		operation = "role-set"
-		main, record, ok := s.mainSource()
+		main, record, ok := s.mainSource(ctx)
 		if !ok {
 			return result, fmt.Errorf("%w: roles need the main checkout's workspace; run git local init in the main checkout (a bare repository has none)", storage.ErrConflict)
 		}
@@ -180,6 +209,13 @@ func changeRole(ctx context.Context, r *gitexec.Runner, cwd, arg, role string, f
 	}
 	if same(before, after) {
 		return result, nil
+	}
+	if before.Exists && after.Exists {
+		// A valid file in another form (compact, reordered) holding the same
+		// roles is not a change.
+		if canonical, e := roles.Encode(current); e == nil && bytes.Equal(canonical, after.Data) {
+			return result, nil
+		}
 	}
 	ignore, err := readImage(s.common, "info/exclude")
 	if err != nil {
@@ -285,16 +321,20 @@ func validateRolesJournal(j Journal, repo, id string) error {
 	if !same(j.ExcludeBefore, j.ExcludeUnion) || !same(j.ExcludeBefore, j.ExcludeAfter) {
 		return errors.New("roles journal changes info/exclude")
 	}
-	for _, im := range []Image{j.Before, j.After} {
-		if !im.Exists {
-			continue
+	// Before is the file as it was, which may be valid in another form; After
+	// is what git-local writes, always canonical.
+	if j.Before.Exists {
+		if _, err := roles.Decode(j.Before.Data); err != nil {
+			return err
 		}
-		set, err := roles.Decode(im.Data)
+	}
+	if j.After.Exists {
+		set, err := roles.Decode(j.After.Data)
 		if err != nil {
 			return err
 		}
 		canonical, err := roles.Encode(set)
-		if err != nil || !bytes.Equal(canonical, im.Data) {
+		if err != nil || !bytes.Equal(canonical, j.After.Data) {
 			return errors.New("noncanonical roles journal image")
 		}
 	}

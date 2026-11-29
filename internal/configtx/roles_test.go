@@ -293,3 +293,120 @@ func TestRolesAreRefusedWithoutAnInitializedMainCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// GL-153 fix pass: a valid but non-canonical roles.json (compact, written by
+// hand or by another tool) must not leave a journal that doctor, recover and
+// abandon reject.
+func TestRolesJournalAcceptsANonCanonicalRolesFile(t *testing.T) {
+	for _, mode := range []string{"resume", "rollback", "abandon"} {
+		t.Run(mode, func(t *testing.T) {
+			r, g, w := roleFixture(t)
+			ctx := context.Background()
+			if _, err := SetRole(ctx, g, r.Root, ".handovers", roles.Mirrored); err != nil {
+				t.Fatal(err)
+			}
+			compact := []byte(`{"schemaVersion":1,"roles":[{"path":".handovers","kind":"directory","role":"mirrored"}]}`)
+			if err := os.WriteFile(filepath.Join(w.Common, "gitlocal", roles.File), compact, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if result, err := SetRole(ctx, g, r.Root, ".handovers", roles.Mirrored); err != nil || result.TransactionID != "" {
+				t.Fatal("an unchanged role in a non-canonical file wrote a journal", result, err)
+			}
+			stop := func(name string) error {
+				if name == "roles" {
+					return errors.New("stop at " + name)
+				}
+				return nil
+			}
+			result, err := changeRole(ctx, g, r.Root, "ledger.md", roles.MainOnly, stop)
+			if err == nil {
+				t.Fatal("fault missed")
+			}
+			err = ReadDiagnostic(ctx, g, r.Root, func(d DiagnosticState) error {
+				for _, j := range d.Journals {
+					if j.Err != nil {
+						return fmt.Errorf("doctor rejects journal %s: %w", j.ID, j.Err)
+					}
+				}
+				return d.JournalErr
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch mode {
+			case "abandon":
+				_, err = Abandon(ctx, g, r.Root, result.TransactionID)
+			default:
+				_, err = Recover(ctx, g, r.Root, result.TransactionID, mode == "rollback")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			set, err := ReadRoles(ctx, g, r.Root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := 2
+			if mode == "rollback" {
+				want = 1
+				if !reflect.DeepEqual(rolesFile(t, w), compact) {
+					t.Fatalf("rollback didn't restore the file as it was: %s", rolesFile(t, w))
+				}
+			}
+			if mode != "abandon" && len(set.Roles) != want {
+				t.Fatal(set)
+			}
+		})
+	}
+}
+
+// GL-153 fix pass: roles keep working after the repository folder moves; the
+// main workspace is found by its identity, not the path recorded at init.
+func TestRolesWorkAfterTheRepositoryMoves(t *testing.T) {
+	r, g, _ := roleFixture(t)
+	ctx := context.Background()
+	if _, err := SetRole(ctx, g, r.Root, ".handovers", roles.Mirrored); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(testutil.TempDir(t), "moved")
+	if err := os.Rename(r.Root, moved); err != nil {
+		t.Fatal(err)
+	}
+	r.Root = moved
+	g2, err := gitexec.New(r.RunnerEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g2.Close()
+	if _, err = workspace.Init(ctx, g2, moved); err != nil {
+		t.Fatal("init in the moved checkout", err)
+	}
+	if _, err = SetRole(ctx, g2, moved, "ledger.md", roles.MainOnly); err != nil {
+		t.Fatal(err)
+	}
+	err = ReadDiagnostic(ctx, g2, moved, func(d DiagnosticState) error {
+		if d.MainSelection == nil || !d.MainSelection.Selected(".handovers") {
+			return errors.New("doctor can't find the main checkout's selection after the move")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// GL-153 fix pass: clearing a path inside another role's folder says so
+// instead of reporting nothing changed.
+func TestRoleClearInsideAnotherRoleIsRefused(t *testing.T) {
+	r, g, _ := roleFixture(t)
+	ctx := context.Background()
+	if _, err := SetRole(ctx, g, r.Root, ".handovers", roles.Mirrored); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ClearRole(ctx, g, r.Root, ".handovers/archive"); !errors.Is(err, storage.ErrConflict) || !strings.Contains(err.Error(), `inside ".handovers"`) {
+		t.Fatal(err)
+	}
+	if result, err := ClearRole(ctx, g, r.Root, "ledger.md"); err != nil || result.TransactionID != "" {
+		t.Fatal("clearing a path without a role", result, err)
+	}
+}
