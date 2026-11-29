@@ -97,6 +97,9 @@ func Abandon(ctx context.Context, r *gitexec.Runner, cwd, id string) (AbandonRes
 func (s *session) reinstallExclude(j Journal) ([]string, bool, error) {
 	after := append([]Source{}, j.Sources...)
 	for i := range after {
+		if j.Kind == "roles" {
+			break // a roles journal changes no selection or record
+		}
 		if after[i].ID == j.WorkspaceID && j.Kind == "retirement" {
 			after[i].Record = j.After
 		} else if after[i].ID == j.WorkspaceID {

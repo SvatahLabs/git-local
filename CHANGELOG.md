@@ -3,6 +3,20 @@
 All notable changes to git-local. Versions follow `major.minor.patch`; a
 rebuilt distributable always gets a new patch version.
 
+## Unreleased
+
+### Added (experimental)
+
+- Repository-level roles for selected paths (`git local role set`, `role
+  clear`, `role list`): `mirrored`, `main-only`, or the default
+  `per-worktree`. Roles live in `roles.json` in the private state directory,
+  change through a configuration journal that `git local recover` finishes or
+  undoes, and survive adding and removing worktrees. `role set` refuses a path
+  the main checkout doesn't select. `doctor` warns about a role on an
+  unselected path and about a mirrored path Git tracks in any worktree. A
+  repository without roles behaves as in 1.0.0. See
+  [docs/agent-context.md](docs/agent-context.md).
+
 ## 1.0.0 (2026-10-19)
 
 The first release meant for general use. It replaces the 0.1.4 test builds.

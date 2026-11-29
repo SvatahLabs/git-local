@@ -12,6 +12,7 @@ import (
 
 	"github.com/SvatahLabs/git-local/internal/exclude"
 	"github.com/SvatahLabs/git-local/internal/gitexec"
+	"github.com/SvatahLabs/git-local/internal/roles"
 	"github.com/SvatahLabs/git-local/internal/selection"
 	"github.com/SvatahLabs/git-local/internal/storage"
 	"github.com/SvatahLabs/git-local/internal/workspace"
@@ -50,7 +51,13 @@ type DiagnosticState struct {
 	// list and its journal leaves one.
 	OrphanSeedLists []string
 	OrphanErr       error
-	Recheck         func() error
+	// Roles are the repository's context path roles; MainSelection is the
+	// main checkout workspace's selection (nil in a bare repository or before
+	// the main checkout is initialized).
+	Roles         roles.Set
+	RolesErr      error
+	MainSelection *selection.State
+	Recheck       func() error
 }
 
 // ReadDiagnostic holds an existing shared lock and never replays a pending
@@ -75,6 +82,12 @@ func ReadDiagnostic(ctx context.Context, r *gitexec.Runner, cwd string, fn func(
 	d.Workspaces, d.InventoryErr = s.inventory(ctx)
 	d.Journals, d.JournalErr = s.inspectJournals()
 	d.OrphanSeedLists, d.OrphanErr = s.orphanSeedLists()
+	d.Roles, d.RolesErr = s.readRoles()
+	if main, _, ok := s.mainSource(); ok {
+		if state, e := main.state(); e == nil {
+			d.MainSelection = &state
+		}
+	}
 	d.ConfigDigest, d.ConfigErr = s.stateDigest()
 	if d.ConfigErr == nil {
 		d.IgnoreWarnings, d.IgnoreErr = s.verify(ctx, s.w.WorkspaceID, d.Selection, false)

@@ -728,3 +728,68 @@ func TestDoctorIgnoreCaseReadFailureNamesTheWorktree(t *testing.T) {
 		t.Fatalf("unreadable warning %t, mismatch warning %t: %+v", unreadable, mismatch, result.Findings)
 	}
 }
+
+// GL-153: doctor reports a role on a path the main checkout doesn't select, a
+// mirrored path Git tracks in any worktree, and an unreadable roles.json; a
+// repository without roles gets no roles finding.
+func TestDoctorChecksContextPathRoles(t *testing.T) {
+	repo, r, w := fixture(t)
+	findings := func() []Finding {
+		t.Helper()
+		result, err := Run(ctx, r, repo.Root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := []Finding{}
+		for _, f := range result.Findings {
+			if f.Check == "roles" {
+				out = append(out, f)
+			}
+		}
+		return out
+	}
+	if got := findings(); len(got) != 0 {
+		t.Fatalf("doctor reports roles without roles: %+v", got)
+	}
+	if _, err := configtx.SetRole(ctx, r, repo.Root, "notes", "mirrored"); err != nil {
+		t.Fatal(err)
+	}
+	if got := findings(); len(got) != 1 || got[0].Severity != "ok" {
+		t.Fatalf("healthy roles: %+v", got)
+	}
+	if _, err := configtx.Change(ctx, r, repo.Root, false, "notes"); err != nil {
+		t.Fatal(err)
+	}
+	if got := findings(); len(got) != 1 || got[0].Severity != "warning" || !strings.Contains(got[0].Message, "doesn't select") || !strings.Contains(got[0].Action, "git local role clear 'notes'") {
+		t.Fatalf("role on an unselected path: %+v", got)
+	}
+	if _, err := configtx.Change(ctx, r, repo.Root, true, "notes"); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(testutil.TempDir(t), "linked")
+	repo.Git("worktree", "add", "-q", "-b", "side", linked)
+	if _, err := workspace.Init(ctx, r, linked); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(linked, "notes"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(linked, "notes/b"), []byte("b"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	repo.At(linked, "add", "-f", "notes/b")
+	got := findings()
+	if len(got) != 1 || got[0].Severity != "warning" || !strings.Contains(got[0].Message, "tracked by Git in worktree "+linked) {
+		t.Fatalf("mirrored path tracked in a worktree: %+v", got)
+	}
+	repo.At(linked, "rm", "-q", "--cached", "notes/b")
+	if got = findings(); len(got) != 1 || got[0].Severity != "ok" {
+		t.Fatalf("healthy roles after untracking: %+v", got)
+	}
+	if err := os.WriteFile(filepath.Join(w.Common, "gitlocal", "roles.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got = findings(); len(got) != 1 || got[0].Severity != "error" {
+		t.Fatalf("unreadable roles.json: %+v", got)
+	}
+}

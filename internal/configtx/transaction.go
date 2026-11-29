@@ -11,6 +11,7 @@ import (
 
 	"github.com/SvatahLabs/git-local/internal/exclude"
 	"github.com/SvatahLabs/git-local/internal/gitexec"
+	"github.com/SvatahLabs/git-local/internal/roles"
 	"github.com/SvatahLabs/git-local/internal/selection"
 	"github.com/SvatahLabs/git-local/internal/storage"
 	"github.com/SvatahLabs/git-local/internal/workspace"
@@ -256,6 +257,9 @@ func (s *session) writeJournal(j Journal) error {
 // recognize validates all registry inputs and every destination image before
 // each write. An arbitrary editor's new bytes are a conflict, never overwritten.
 func (s *session) recognize(j Journal) error {
+	if j.Kind == "roles" {
+		return s.recognizeRoles(j)
+	}
 	actual, err := s.readSources()
 	if err != nil {
 		return err
@@ -303,6 +307,8 @@ func (s *session) install(ctx context.Context, j Journal, desired Image, selecti
 		d, path = s.meta, selectionPath(j.WorkspaceID)
 		if j.Kind == "retirement" {
 			path = recordPath(j.WorkspaceID)
+		} else if j.Kind == "roles" {
+			path = roles.File
 		}
 	}
 	now, err := readImage(d, path)
@@ -329,6 +335,9 @@ func (s *session) install(ctx context.Context, j Journal, desired Image, selecti
 func (s *session) apply(ctx context.Context, j *Journal, f fault) ([]string, error) {
 	if j.Kind == "retirement" {
 		return s.applyRetirement(ctx, j, f)
+	}
+	if j.Kind == "roles" {
+		return nil, s.applyRoles(ctx, j, f)
 	}
 	if j.Direction != "apply" {
 		return nil, errors.New("rollback has started; use --rollback to finish it")
@@ -499,6 +508,9 @@ func recoverTransaction(ctx context.Context, r *gitexec.Runner, cwd, id string, 
 func validateJournal(j Journal, repo, id string) error {
 	if j.Kind == "retirement" {
 		return validateRetirement(j, repo, id)
+	}
+	if j.Kind == "roles" {
+		return validateRolesJournal(j, repo, id)
 	}
 	if j.SchemaVersion != 1 || j.Kind != "selection" || j.ID != id || j.RepositoryID != repo || !storage.ValidUUID(j.WorkspaceID) || (j.Operation != "track" && j.Operation != "untrack") || (j.Direction != "apply" && j.Direction != "rollback") || (j.Outcome != "" && j.Outcome != "committed" && j.Outcome != "rolledback" && j.Outcome != OutcomeAbandoned) {
 		return errors.New("invalid configuration transaction journal")

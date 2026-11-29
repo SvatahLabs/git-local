@@ -18,7 +18,7 @@ import (
 
 // stateEntries are the top-level private state entries a backup carries and
 // restore accepts.
-var stateEntries = map[string]bool{"repository.json": true, "history.git": true, "locks": true, "transactions": true, "workspaces": true, "hook-install.json": true, "overlays": true, "overlay-filter.gitconfig": true, "overlay-install.json": true, "encryption.json": true}
+var stateEntries = map[string]bool{"repository.json": true, "history.git": true, "locks": true, "transactions": true, "workspaces": true, "hook-install.json": true, "overlays": true, "overlay-filter.gitconfig": true, "overlay-install.json": true, "encryption.json": true, "roles.json": true}
 
 type StagedInfo struct {
 	RepositoryID     string

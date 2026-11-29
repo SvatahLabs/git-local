@@ -19,6 +19,7 @@ import (
 	"github.com/SvatahLabs/git-local/internal/hook"
 	"github.com/SvatahLabs/git-local/internal/overlay"
 	"github.com/SvatahLabs/git-local/internal/restore"
+	"github.com/SvatahLabs/git-local/internal/roles"
 	"github.com/SvatahLabs/git-local/internal/secureblob"
 	"github.com/SvatahLabs/git-local/internal/selection"
 	"github.com/SvatahLabs/git-local/internal/storage"
@@ -176,6 +177,9 @@ func Run(ctx context.Context, r *gitexec.Runner, cwd string) (Report, error) {
 		}
 		for _, warning := range d.IgnoreWarnings {
 			result.add("selection and ignores", "warning", warning, "")
+		}
+		if err := reportRoles(ctx, r, &result, d); err != nil {
+			return err
 		}
 		if d.IgnoreOutdated {
 			result.add("selection and ignores", "warning", "managed ignore block is missing or was written by an earlier release: it may not ignore restore and seed staging files ("+exclude.StagePattern+"), or may not match core.ignorecase", "Run git local init, or any git local track or untrack, to rewrite the block.")
@@ -491,4 +495,49 @@ func leftoverStages(ctx context.Context, r *gitexec.Runner, w workspace.Context)
 		}
 	}
 	return stages, nil
+}
+
+// reportRoles checks the repository's context path roles: each role's path
+// must be selected in the main checkout, and Git must track no mirrored path
+// in any available worktree. A repository without roles gets no finding.
+func reportRoles(ctx context.Context, r *gitexec.Runner, result *Report, d configtx.DiagnosticState) error {
+	if d.RolesErr != nil {
+		result.add("roles", "error", d.RolesErr.Error(), "Inspect "+roles.File+" in the gitlocal directory of the common Git directory; restore it from git local recover or a backup, or delete it to drop every role.")
+		return nil
+	}
+	if len(d.Roles.Roles) == 0 {
+		return nil
+	}
+	problems := 0
+	for _, e := range d.Roles.Roles {
+		if d.MainSelection == nil || !d.MainSelection.Selected(e.Path) {
+			problems++
+			result.add("roles", "warning", fmt.Sprintf("%s role on %q, which the main checkout doesn't select", e.Role, e.Path), "Track it in the main checkout (git local track "+shellQuote(e.Path)+"), or clear the role (git local role clear "+shellQuote(e.Path)+").")
+		}
+		if e.Role != roles.Mirrored {
+			continue
+		}
+		for _, w := range d.Workspaces {
+			if !w.Available || w.Root == "" || w.Admin == "" {
+				continue
+			}
+			out, err := r.MainListing(ctx, w.Root, w.Admin, "ls-files", "-z", "--cached", "--", e.Path)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				problems++
+				result.add("roles", "warning", fmt.Sprintf("could not check whether Git tracks mirrored path %q in worktree %s: %v", e.Path, w.Root, err), "")
+				continue
+			}
+			if len(out) > 0 {
+				problems++
+				result.add("roles", "warning", fmt.Sprintf("mirrored path %q is tracked by Git in worktree %s", e.Path, w.Root), "Remove it from Git's index there (git rm -r --cached -- "+shellQuote(e.Path)+"), or clear its role; a tracked path is not a context path.")
+			}
+		}
+	}
+	if problems == 0 {
+		result.add("roles", "ok", fmt.Sprintf("%d context path roles are selected in the main checkout and untracked by Git", len(d.Roles.Roles)), "")
+	}
+	return nil
 }
