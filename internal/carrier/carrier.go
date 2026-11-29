@@ -61,6 +61,7 @@ type Report struct {
 	Writer         string                      `json:"writer"`
 	Interval       string                      `json:"interval"`
 	Command        []string                    `json:"command,omitempty"`
+	Arguments      int                         `json:"arguments,omitempty"`
 	StartedAt      string                      `json:"startedAt"`
 	EndedAt        string                      `json:"endedAt,omitempty"`
 	ExitCode       *int                        `json:"exitCode,omitempty"`

@@ -12,8 +12,18 @@ import (
 )
 
 // StopSignals are the signals that stop an attached carrier, and that Run
-// passes to its command.
-func StopSignals() []os.Signal { return append([]os.Signal{}, forwardedSignals...) }
+// passes to its command. A signal ignored when the process started (nohup
+// ignores SIGHUP) is left out: handling it would undo that, for the carrier
+// and for the command it starts.
+func StopSignals() []os.Signal {
+	var watched []os.Signal
+	for _, sig := range forwardedSignals {
+		if !signal.Ignored(sig) {
+			watched = append(watched, sig)
+		}
+	}
+	return watched
+}
 
 // Abort releases the carrier without a last step or a report, for a carrier
 // whose first step failed.
@@ -35,7 +45,7 @@ func (c *Carrier) Run(ctx context.Context, dir string, interval time.Duration, c
 	cmd.Dir = dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	signals := make(chan os.Signal, 8)
-	signal.Notify(signals, forwardedSignals...)
+	signal.Notify(signals, StopSignals()...)
 	defer signal.Stop(signals)
 	if err := cmd.Start(); err != nil {
 		return 0, err

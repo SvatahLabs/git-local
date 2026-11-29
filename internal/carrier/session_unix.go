@@ -14,15 +14,25 @@ import (
 // to the command and keeps running until the command exits.
 var forwardedSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
 
-// forward reports whether to pass sig on to the command. A Ctrl-C typed in
-// the terminal reaches the whole foreground process group, the command
-// included, so passing it on would deliver it twice.
+// forward reports whether to pass sig on to the command. While the carrier
+// is in the foreground of its controlling terminal, a Ctrl-C typed there
+// reaches the whole process group, the command included, so passing it on
+// would deliver it twice. The controlling terminal is asked, not standard
+// input, which may be a pipe or a file.
 func forward(sig os.Signal) bool {
-	if sig != os.Interrupt {
-		return true
+	return sig != os.Interrupt || !terminalForeground()
+}
+
+// terminalForeground reports whether this process's group is the foreground
+// group of its controlling terminal.
+func terminalForeground() bool {
+	tty, err := os.Open("/dev/tty")
+	if err != nil {
+		return false
 	}
-	group, err := unix.IoctlGetInt(int(os.Stdin.Fd()), unix.TIOCGPGRP)
-	return err != nil || group != unix.Getpgrp()
+	defer tty.Close()
+	group, err := unix.IoctlGetInt(int(tty.Fd()), unix.TIOCGPGRP)
+	return err == nil && group == unix.Getpgrp()
 }
 
 func exitStatus(state *os.ProcessState) int {

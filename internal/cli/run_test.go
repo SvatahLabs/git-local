@@ -204,7 +204,7 @@ func TestRunRefusesASecondCarrier(t *testing.T) {
 func TestRunReportJSON(t *testing.T) {
 	t.Parallel()
 	_, linked := carrierFixture(t)
-	args := append([]string{"--json", "run", "--writer", "json-test"}, agentCommand("append:.handovers/page.md=json", "exit:0")...)
+	args := append([]string{"--json", "run", "--writer", "json-test"}, agentCommand("append:.handovers/page.md=json", "append:argument.txt=--api-key=sk-secret", "exit:0")...)
 	code, out, diagnostic := callCLI(t, linked, args...)
 	if code != 0 {
 		t.Fatalf("exit %d: %s%s", code, out, diagnostic)
@@ -223,6 +223,10 @@ func TestRunReportJSON(t *testing.T) {
 	if got := report["outbound"].([]any); len(got) != 1 || got[0] != ".handovers/page.md" {
 		t.Fatalf("outbound %v", got)
 	}
+	// GL-186: arguments may hold secrets; the report names the program only.
+	if got := report["command"].([]any); len(got) != 1 || report["arguments"] != 4.0 || strings.Contains(out, "sk-secret") {
+		t.Fatalf("command %v, arguments %v: %s", got, report["arguments"], out)
+	}
 	for _, key := range []string{"workspaceId", "root", "mainRoot", "startedAt", "endedAt", "interval", "reportPath"} {
 		if s, _ := report[key].(string); s == "" {
 			t.Fatalf("%s is empty: %v", key, report)
@@ -234,7 +238,7 @@ func TestRunReportJSON(t *testing.T) {
 	}
 	var saved map[string]any
 	data, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(data, &saved) != nil || saved["writer"] != "json-test" || saved["exitCode"] != 0.0 {
+	if err != nil || json.Unmarshal(data, &saved) != nil || saved["writer"] != "json-test" || saved["exitCode"] != 0.0 || strings.Contains(string(data), "sk-secret") {
 		t.Fatalf("saved report: %v %s", err, data)
 	}
 }

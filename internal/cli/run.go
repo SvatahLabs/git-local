@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/signal"
 	"path/filepath"
 	"time"
@@ -60,7 +61,13 @@ func runCarrier(c *cobra.Command, r *gitexec.Runner, cwd string, args []string, 
 	if err != nil {
 		return err
 	}
-	session.Report.Command = args
+	// Arguments may hold secrets (an API key, a token), so the report names
+	// the program and counts its arguments.
+	session.Report.Command, session.Report.Arguments = args[:1], len(args)-1
+	// The stop signals stay handled until the process exits: Run forwards
+	// them while the command runs, and afterwards they would cut the last
+	// sync and lose the report.
+	signal.Notify(make(chan os.Signal, 1), carrier.StopSignals()...)
 	if session.Linked() {
 		if _, err := session.Step(ctx, true); err != nil {
 			session.Abort()

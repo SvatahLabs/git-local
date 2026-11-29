@@ -17,8 +17,11 @@ import (
 //	expect:REL=TEXT  exit 91 unless REL holds TEXT
 //	waitfor:ABS=TEXT wait up to 2 minutes for ABS to hold TEXT, else exit 90
 //	touch:ABS        create ABS
-//	trap:ABS         catch SIGINT and SIGTERM, create ABS, wait for one and
-//	                 write its name to ABS.sig
+//	trap:ABS         catch SIGINT and SIGTERM, create ABS, wait for one,
+//	                 write its name to ABS.sig and ignore both from then on
+//	count:ABS        catch SIGINT and SIGTERM, create ABS, wait for one, count
+//	                 those that arrive within 2 seconds of it, write the count
+//	                 to ABS.count and ignore both from then on
 //	sleep:DURATION   sleep
 //	kill             kill this process
 //	exit:N           exit with N
@@ -69,8 +72,29 @@ func runAgent(steps []string) int {
 				return 92
 			}
 			sig := <-caught
-			signal.Stop(caught)
+			signal.Ignore(os.Interrupt, syscall.SIGTERM)
 			if err := os.WriteFile(arg+".sig", []byte(sig.String()), 0600); err != nil {
+				return 92
+			}
+		case "count":
+			caught := make(chan os.Signal, 16)
+			signal.Notify(caught, os.Interrupt, syscall.SIGTERM)
+			if err := os.WriteFile(arg, nil, 0600); err != nil {
+				return 92
+			}
+			<-caught
+			n := 1
+			for window := time.After(2 * time.Second); ; {
+				select {
+				case <-caught:
+					n++
+					continue
+				case <-window:
+				}
+				break
+			}
+			signal.Ignore(os.Interrupt, syscall.SIGTERM)
+			if err := os.WriteFile(arg+".count", []byte(strconv.Itoa(n)), 0600); err != nil {
 				return 92
 			}
 		case "sleep":

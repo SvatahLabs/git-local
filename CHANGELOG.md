@@ -30,9 +30,12 @@ rebuilt distributable always gets a new patch version.
   linked worktree it syncs both ways before the command starts, outbound
   only and with a snapshot every `--interval` (default 30s) while it runs,
   and both ways after it exits; in the main checkout it only snapshots.
-  Signals that would end it go to the command; it exits with the command's
-  status, prints a report and saves it as JSON under the workspace's
-  `runs/` folder. One carrier per workspace.
+  Signals that would end it go to the command (once for a Ctrl-C typed in
+  the terminal; a signal ignored at start, as under `nohup`, stays ignored),
+  and signals after the command exited don't cut the last sync; it exits
+  with the command's status, prints a report and saves it as JSON under the
+  workspace's `runs/` folder, naming the program without its arguments. One
+  carrier per workspace.
 - `git local run --attach [<checkout>...]`: a carrier for sessions it didn't
   start, such as a desktop app's worktree sessions. It carries the named
   checkouts until stopped, outbound only at start, every interval and at

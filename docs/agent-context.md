@@ -215,7 +215,8 @@ main checkout, and its shell may not find the same `git-local`.
 5. prints a report on standard error (paths carried each way, merges,
    conflicts, main-only writes, snapshots, warnings) and saves it as JSON
    under `<git common dir>/gitlocal/workspaces/<id>/runs/` (the newest 100
-   are kept);
+   are kept). The report names the command's program and counts its
+   arguments; it doesn't keep them, since they may hold secrets;
 6. exits with the command's exit status (128 plus the signal number when a
    signal ended it). When the command succeeded but the last sync failed,
    `run` exits with its own status for that failure.
@@ -224,9 +225,15 @@ main checkout, and its shell may not find the same `git-local`.
 every interval and at the end.
 
 4.4 Ctrl-C, SIGTERM and SIGHUP that would end `run` go to the command
-instead, and `run` waits for it, then takes its last step. A Ctrl-C typed in
-the terminal already reaches the command, so `run` doesn't send it twice.
-On Windows the console delivers Ctrl-C to the command itself.
+instead, and `run` waits for it, then takes its last step. Signals that
+arrive after the command exited are ignored until the report is saved, so
+they don't cut the last sync. A signal ignored when `run` started (`nohup`
+ignores SIGHUP) stays ignored, by `run` and by the command. A Ctrl-C typed
+in `run`'s controlling terminal while it is in the foreground already
+reaches the command, so `run` doesn't send it again, whatever its standard
+input is; for the same reason a SIGINT sent to `run` alone while it is in
+the foreground isn't passed on (send SIGTERM instead). On Windows the
+console delivers Ctrl-C to the command itself.
 
 4.5 One carrier holds a workspace at a time: a second `run` (or an attached
 carrier) on the same workspace is refused with exit 3.
