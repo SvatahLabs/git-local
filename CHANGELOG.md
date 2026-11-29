@@ -45,6 +45,12 @@ rebuilt distributable always gets a new patch version.
   from the first heading, the branch from a recorded `Branch / HEAD` row, and
   `*-compact.md` counted as mechanical. See section 5 of the agent context
   page.
+- `git local context [--branch <name>] [--all]`: a bounded index (8 KiB,
+  120 lines) of the checkout's handovers and learning pages, the trust rule
+  first: the current branch's handovers, recent authored ones of any branch
+  and the learning index, each with its date and the writer of its last
+  snapshot. Mechanical handovers of other branches and `archive/` folders
+  are left out unless `--all`; a last line counts what was left out.
 - `init --from main` into a linked worktree no longer refuses existing
   destination files under mirrored paths: identical files count as seeded
   (and keep the seed snapshot as their base), and a sync merges a different

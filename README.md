@@ -123,7 +123,8 @@ git local deinit                     # removes setup, keeps the private history
   and carry them between a linked worktree and the main checkout with
   `git local sync`, or for a whole session with
   `git local run -- <agent command>`, started from your own shell (or
-  `git local run --attach` for sessions an app starts). See
+  `git local run --attach` for sessions an app starts); give a session a
+  bounded index of its notes with `git local context`. See
   [agent context](docs/agent-context.md).
 
 ## Documentation
@@ -134,8 +135,9 @@ git local deinit                     # removes setup, keeps the private history
   and exit codes
 - [Install and remove](docs/install.md)
 - [Limits](docs/limits.md): size limits, platforms and filesystems
-- [Agent context](docs/agent-context.md) (experimental): roles, sync and the
-  session carrier for notes shared between worktrees
+- [Agent context](docs/agent-context.md) (experimental): roles, sync, the
+  session carrier, front matter and the briefing for notes shared between
+  worktrees
 - [Changelog](CHANGELOG.md): changes and known limitations
 
 ## Status
