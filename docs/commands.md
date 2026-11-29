@@ -12,6 +12,12 @@ any `--` path separator). JSON mode
 prints one versioned object on stdout, including on usage, conflict, guard and
 operation errors. It does not mix human diagnostics into the JSON stream.
 
+Commands and behavior marked *(experimental)*: `role`, `sync`, `run`,
+`context`, and the mirrored-path exception of `init --from`, came in 1.1.0.
+Their flags, output, JSON and file formats may change in a later release; see
+[agent context](agent-context.md) and the 1.1.0
+[known limitations](../CHANGELOG.md#known-limitations).
+
 | Command | Arguments and flags | Result |
 | --- | --- | --- |
 | `init` | optional `--from main\|<workspace-uuid>` and `--paths <paths...>` | Initialize or resume; with `--from`, seed from the source's latest saved selection and files. Without `--from`, also repairs the shared overlay filter installation (absolute or missing include, missing filter config or direct required key) without a new overlay version; JSON `overlayMigration` lists the changes. It also adds a missing managed ignore block or rewrites an outdated one (JSON `ignoreBlockRewritten`). |
