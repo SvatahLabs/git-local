@@ -11,12 +11,12 @@ import (
 // syncCommand merges the mirrored context paths of a linked worktree with the
 // main checkout (experimental).
 func syncCommand() *cobra.Command {
-	var outboundOnly, dryRun, noSnapshot bool
+	var outboundOnly, dryRun, noSnapshot, ignoreSeedJournal bool
 	var writer string
 	command := &cobra.Command{Use: "sync", Short: "Merge this worktree's mirrored paths with the main checkout (experimental)", Args: noArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			return inspectCommand(c, func(r *gitexec.Runner, cwd string) error {
-				result, err := contextsync.Run(c.Context(), r, cwd, contextsync.Options{Inbound: !outboundOnly, DryRun: dryRun, Snapshot: !noSnapshot, Writer: writer})
+				result, err := contextsync.Run(c.Context(), r, cwd, contextsync.Options{Inbound: !outboundOnly, DryRun: dryRun, Snapshot: !noSnapshot, Writer: writer, IgnoreSeedJournal: ignoreSeedJournal})
 				return reportSync(c, result, !outboundOnly, err)
 			})
 		},
@@ -24,6 +24,7 @@ func syncCommand() *cobra.Command {
 	command.Flags().BoolVar(&outboundOnly, "outbound-only", false, "Carry only this worktree's changes to the main checkout; never rewrite a file here")
 	command.Flags().BoolVar(&dryRun, "dry-run", false, "Show what the sync would do without writing")
 	command.Flags().BoolVar(&noSnapshot, "no-snapshot", false, "Don't snapshot the sides that changed")
+	command.Flags().BoolVar(&ignoreSeedJournal, "ignore-seed-journal", false, "Run a first sync whose seed journal can't be read, without the seed's versions of the files")
 	command.Flags().StringVar(&writer, "writer", "", "Writer ID for the snapshots (default "+contextsync.DefaultWriter+")")
 	return command
 }

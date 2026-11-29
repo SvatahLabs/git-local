@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -134,5 +135,82 @@ func TestSyncCommands(t *testing.T) {
 	}
 	if code, _, _ := callCLI(t, linked, "sync", "extra"); code != 2 {
 		t.Fatal("an argument is not a usage error", code)
+	}
+}
+
+// syncRepo is a main checkout with .handovers mirrored and snapshotted, and
+// a linked worktree wt-a, not yet initialized.
+func syncRepo(t *testing.T, files map[string]string) (*testutil.Repo, string) {
+	t.Helper()
+	repo := testutil.New(t)
+	repo.Commit()
+	home := filepath.Join(repo.Root, "fixture-home")
+	if err := os.MkdirAll(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	isolateHome(t, home)
+	successful(t, repo.Root, "init")
+	for name, content := range files {
+		writeFixture(t, repo.Root, name, content)
+	}
+	successful(t, repo.Root, "track", ".handovers")
+	successful(t, repo.Root, "role", "set", ".handovers", "mirrored")
+	successful(t, repo.Root, "commit", "-m", "seed")
+	linked := filepath.Join(testutil.TempDir(t), "wt-a")
+	repo.Git("worktree", "add", "-qb", "wt-a", linked)
+	return repo, linked
+}
+
+// GL-154 fix pass 4 M2r: a first sync whose seed journal can't be read is
+// refused, naming the journal and --ignore-seed-journal, which goes on.
+func TestSyncRefusesAFirstSyncWithoutItsSeedJournal(t *testing.T) {
+	t.Parallel()
+	repo, linked := syncRepo(t, map[string]string{".handovers/page.md": "a\nb\nc\n"})
+	successful(t, linked, "init", "--from", "main")
+	writeFixture(t, repo.Root, ".handovers/page.md", "a\nc\n")
+	journals, err := filepath.Glob(filepath.Join(repo.Root, ".git", "gitlocal", "transactions", "completed", "seed-*.json"))
+	if err != nil || len(journals) != 1 {
+		t.Fatal(journals, err)
+	}
+	if err = os.WriteFile(journals[0], nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, msg := callCLI(t, linked, "sync")
+	if code == 0 || !strings.Contains(msg, filepath.Base(journals[0])) || !strings.Contains(msg, "--ignore-seed-journal") {
+		t.Fatalf("exit %d: %s", code, msg)
+	}
+	if got := readFixture(t, repo.Root, ".handovers/page.md"); got != "a\nc\n" {
+		t.Fatalf("main's edit undone: %q", got)
+	}
+	successful(t, linked, "sync", "--ignore-seed-journal")
+	successful(t, linked, "sync")
+}
+
+// GL-154 fix pass 4 #3: init --from main into a worktree whose mirrored
+// folder is a symbolic link names the link and how to go on; after the link
+// is replaced by a folder, init --from main runs again.
+func TestInitFromNamesASymlinkedMirroredFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links")
+	}
+	t.Parallel()
+	_, linked := syncRepo(t, map[string]string{".handovers/page.md": "one\n", ".handovers/sub/k.md": "a\nb\nc\n"})
+	writeFixture(t, linked, ".handovers/sub-real/k.md", "a\nb\nc\nd\n")
+	if err := os.Symlink("sub-real", filepath.Join(linked, ".handovers/sub")); err != nil {
+		t.Fatal(err)
+	}
+	code, _, msg := callCLI(t, linked, "init", "--from", "main")
+	if code == 0 || !strings.Contains(msg, ".handovers/sub ") || !strings.Contains(msg, "symbolic link") || !strings.Contains(msg, "init --from") {
+		t.Fatalf("exit %d: %s", code, msg)
+	}
+	if err := os.Remove(filepath.Join(linked, ".handovers/sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(linked, ".handovers/sub-real"), filepath.Join(linked, ".handovers/sub")); err != nil {
+		t.Fatal(err)
+	}
+	successful(t, linked, "init", "--from", "main")
+	if got := readFixture(t, linked, ".handovers/page.md"); got != "one\n" {
+		t.Fatalf("%q", got)
 	}
 }

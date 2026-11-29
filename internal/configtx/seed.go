@@ -317,6 +317,14 @@ func seed(ctx context.Context, r *gitexec.Runner, cwd string, planner SeedPlanne
 		last = file.Path
 		names = append(names, file.Path)
 	}
+	// Files are never written through a symbolic link: name a folder that
+	// is one (or another kind of file) before anything is written.
+	if dir, err := seedBlockedFolder(files, names); dir != "" || err != nil {
+		if err == nil {
+			err = fmt.Errorf("%w: %s is a symbolic link or another kind of file in this checkout, not a folder, and the seed writes files under it; nothing was seeded. Replace it with a folder (or remove it), then run git local init --from again", storage.ErrConflict, dir)
+		}
+		return result, err
+	}
 	if existing {
 		kept := plan.Files[:0]
 		names = names[:0]
@@ -580,6 +588,33 @@ func (s *session) seedKey(j seedJournal) ([]byte, error) {
 		return nil, fmt.Errorf("%w: missing matching sensitive-file policy for seed", storage.ErrConflict)
 	}
 	return secureblob.LoadKey(policy, s.w.Root, s.w.Common)
+}
+
+// seedBlockedFolder returns the first folder above one of names that exists
+// in files as something other than a folder.
+func seedBlockedFolder(files *storage.Dir, names []string) (string, error) {
+	checked := map[string]bool{}
+	for _, name := range names {
+		parts := strings.Split(name, "/")
+		for i := 1; i < len(parts); i++ {
+			dir := strings.Join(parts[:i], "/")
+			if checked[dir] {
+				continue
+			}
+			checked[dir] = true
+			info, err := files.Lstat(dir)
+			if os.IsNotExist(err) {
+				break
+			}
+			if err != nil {
+				return dir, err
+			}
+			if !info.IsDir() {
+				return dir, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 func fileMatches(files *storage.Dir, file SeedFile, name string, key []byte, identity secureblob.Identity) (bool, bool, error) {

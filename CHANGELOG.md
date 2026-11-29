@@ -32,7 +32,10 @@ rebuilt distributable always gets a new patch version.
   one against the seed snapshot, or carries one side, only when no line of
   either side would be lost and no edit main made since the seed is undone,
   even when the first sync couldn't carry the file; anything else, including
-  a deletion on one side since the seed, becomes a conflict copy. Files elsewhere
+  a deletion on one side since the seed, becomes a conflict copy. The first
+  sync refuses when the worktree's seed journal can't be read
+  (`--ignore-seed-journal` goes on), and a symbolic-link folder in the way of
+  the seed is named before anything is written. Files elsewhere
   in the selection still refuse.
 
 ## 1.0.0 (2026-10-19)

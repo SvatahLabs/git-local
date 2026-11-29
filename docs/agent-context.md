@@ -168,7 +168,11 @@ settles it, so a file the first sync couldn't carry (3.4) is still merged
 against it later. A file the seed wrote or found identical has the seed
 snapshot as its base, so a change or deletion made in the worktree before
 the first sync is carried. When the seed journal can't be read, the first
-sync runs without these versions and warns. Files elsewhere in the selection, and
+sync is refused, since it would run without these versions;
+`git local sync --ignore-seed-journal` runs it anyway, with a warning. A
+folder above a seeded file that is a symbolic link in the worktree makes
+`init --from main` refuse before writing, naming the link; replace it with a
+folder and run `init --from main` again. Files elsewhere in the selection, and
 existing files in any destination other than a linked worktree of a
 repository whose main checkout is initialized, still refuse.
 

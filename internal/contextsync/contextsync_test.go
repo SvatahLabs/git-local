@@ -315,30 +315,53 @@ func TestRunListsAreEmptyOnError(t *testing.T) {
 	}
 }
 
-// GL-154 fix pass 3 M2: a seed journal that can't be read leaves the first
-// sync without the seed's versions; the sync says so.
-func TestUnreadableSeedJournalIsReported(t *testing.T) {
+// GL-154 fix pass 3 M2, fix pass 4 M2r: a first sync without its seed
+// journal could undo main's changes since the seed, so it is refused (a dry
+// run only warns). A damaged journal that names another worktree doesn't
+// stop this one.
+func TestUnreadableSeedJournalRefusesTheFirstSync(t *testing.T) {
 	repo, g := mainRepo(t)
 	linked := worktree(t, repo, "wt-a")
-	put(t, linked, ".handovers/page.md", "one\ntwo\nthree\nfour\n")
 	if _, err := seed.Run(ctx, g, linked, "main", nil); err != nil {
 		t.Fatal(err)
 	}
+	put(t, repo.Root, ".handovers/page.md", "one\nthree\n")
 	journals, err := filepath.Glob(filepath.Join(repo.Root, ".git", "gitlocal", "transactions", "completed", "seed-*.json"))
 	if err != nil || len(journals) != 1 {
 		t.Fatal(journals, err)
 	}
-	if err = os.WriteFile(journals[0], []byte("{"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	synced, err := Run(ctx, g, linked, Options{Inbound: true})
+	data, err := os.ReadFile(journals[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(synced.Warnings) != 1 || !strings.Contains(synced.Warnings[0], filepath.Base(journals[0])) {
-		t.Fatal(synced.Warnings)
+	cut := strings.Index(string(data), `"workspaceId"`)
+	end := strings.Index(string(data[cut:]), "\n")
+	if cut < 0 || end < 0 {
+		t.Fatal(string(data))
 	}
-	if synced, err = Run(ctx, g, linked, Options{Inbound: true}); err != nil || len(synced.Warnings) != 0 {
+	if err = os.WriteFile(journals[0], data[:cut+end+1], 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Run(ctx, g, linked, Options{Inbound: true}); err == nil || !strings.Contains(err.Error(), filepath.Base(journals[0])) || !strings.Contains(err.Error(), "--ignore-seed-journal") {
+		t.Fatal("first sync without its seed journal ran:", err)
+	}
+	expect(t, repo.Root, ".handovers/page.md", "one\nthree\n")
+	planned, err := Run(ctx, g, linked, Options{Inbound: true, DryRun: true})
+	if err != nil || len(planned.Warnings) != 1 || !strings.Contains(planned.Warnings[0], filepath.Base(journals[0])) {
+		t.Fatal(planned.Warnings, err)
+	}
+	expect(t, repo.Root, ".handovers/page.md", "one\nthree\n")
+	// another worktree, never seeded
+	other := worktree(t, repo, "wt-b")
+	if _, err = workspace.Init(ctx, g, other); err != nil {
+		t.Fatal(err)
+	}
+	put(t, other, ".handovers/page.md", "one\nthree\n")
+	put(t, other, ".handovers/same.md", "same\n")
+	if _, err = configtx.Change(ctx, g, other, true, ".handovers"); err != nil {
+		t.Fatal(err)
+	}
+	if synced, err := Run(ctx, g, other, Options{Inbound: true}); err != nil || len(synced.Warnings) != 0 {
 		t.Fatal(synced.Warnings, err)
 	}
 }

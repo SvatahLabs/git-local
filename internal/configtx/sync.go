@@ -546,8 +546,12 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 			all[p] = true
 		}
 	}
-	for p := range state.Bases {
-		all[p] = true
+	// A path with only a seed version is visited too, so it is held while a
+	// symbolic link hides it and its seed version is kept.
+	for _, m := range []map[string]string{state.Bases, state.Seeds} {
+		for p := range m {
+			all[p] = true
+		}
 	}
 	paths := make([]string, 0, len(all))
 	for p := range all {
@@ -660,6 +664,10 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 		if tooLarge != "" {
 			hold(tooLarge)
 			continue
+		}
+		if !B.exists && !M.exists && !W.exists {
+			// gone from both sides, and not hidden: nothing is left to settle
+			delete(next.Seeds, p)
 		}
 		entry, err := s.decide(ctx, p, B, M, W, S, opts.Inbound, label, setup, taken, objects)
 		if err != nil {
@@ -1656,7 +1664,15 @@ func (s *session) seededFrom() (string, string, map[string]bool, map[string]bool
 		}
 		j, err := readSeed(s.meta, "transactions/completed/"+name)
 		if err != nil {
-			if unreadable == "" {
+			// Only a journal that may be this worktree's counts: one whose
+			// list is lost still names its workspace, and a damaged one may
+			// still show it.
+			var listErr *SeedListError
+			mine := j.WorkspaceID == s.w.WorkspaceID && j.Outcome == "committed"
+			if !errors.As(err, &listErr) {
+				mine = seedJournalMayBe(s.meta, "transactions/completed/"+name, s.w.WorkspaceID)
+			}
+			if mine && unreadable == "" {
 				unreadable = name + ": " + err.Error()
 			}
 			continue
@@ -1677,6 +1693,19 @@ func (s *session) seededFrom() (string, string, map[string]bool, map[string]bool
 		}
 	}
 	return "", "", nil, nil, unreadable, nil
+}
+
+var journalWorkspace = regexp.MustCompile(`"workspaceId"\s*:\s*"([^"]*)"`)
+
+// seedJournalMayBe reports whether the damaged seed journal name may be
+// workspace id's: it is, unless what is left of it names another workspace.
+func seedJournalMayBe(meta *storage.Dir, name, id string) bool {
+	data, err := meta.ReadFile(name, JournalLimit)
+	if err != nil {
+		return true
+	}
+	m := journalWorkspace.FindSubmatch(data)
+	return m == nil || string(m[1]) == id
 }
 
 // ListRoleFiles lists the regular files under e in the folder root, without

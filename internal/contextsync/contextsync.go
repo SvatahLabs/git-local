@@ -35,6 +35,9 @@ type Options struct {
 	DryRun   bool
 	Snapshot bool
 	Writer   string
+	// IgnoreSeedJournal runs a first sync whose seed journal can't be read,
+	// without the seed's versions of the files; otherwise it is refused.
+	IgnoreSeedJournal bool
 }
 
 // MainOnlyWrite is a worktree file under a main-only path that differs from
@@ -92,6 +95,9 @@ func run(ctx context.Context, r *gitexec.Runner, cwd string, opts Options) (Resu
 	if err != nil {
 		return result, err
 	}
+	if info.Stateless && info.SeedUnreadable != "" && !opts.IgnoreSeedJournal && !opts.DryRun {
+		return result, fmt.Errorf("%w: could not read the seed journal %s; a first sync without it could undo changes made in the main checkout since the seed. Restore the journal, or run git local sync --ignore-seed-journal to sync without the seed's versions of the files", storage.ErrConflict, info.SeedUnreadable)
+	}
 	var seed *history.Snapshot
 	if info.SeedSnapshot != "" {
 		snapshot, e := history.Resolve(ctx, r, cwd, info.SeedSource, info.SeedSnapshot)
@@ -140,7 +146,7 @@ func run(ctx context.Context, r *gitexec.Runner, cwd string, opts Options) (Resu
 		return result, err
 	}
 	if info.Stateless && info.SeedUnreadable != "" {
-		result.Warnings = append(result.Warnings, "could not read the seed journal "+info.SeedUnreadable+"; if it is this worktree's, this first sync ran without the seed's versions of the files: check that main's changes since the seed were kept")
+		result.Warnings = append(result.Warnings, "could not read the seed journal "+info.SeedUnreadable+"; this first sync ran without the seed's versions of the files: check that main's changes since the seed were kept")
 	}
 	result.MainOnlyWrites, err = mainOnlyWrites(ctx, info, seed)
 	if err != nil {
