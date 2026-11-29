@@ -90,9 +90,13 @@ type SyncResult struct {
 	Warnings      []string       `json:"-"`
 }
 
+// syncState holds each path's base. Seeds holds the seed version of a file
+// the seed kept (see SyncOptions.SeedKept) until a sync settles it, so a path
+// the first sync held still merges against it later.
 type syncState struct {
 	SchemaVersion int               `json:"schemaVersion"`
 	Bases         map[string]string `json:"bases"`
+	Seeds         map[string]string `json:"seeds,omitempty"`
 }
 
 // syncWrite replaces the file at Path on Side ("main" or "worktree") whose
@@ -140,7 +144,10 @@ type syncJournal struct {
 	// resumed sync keeps the bases of paths without an entry (the seed's on a
 	// first sync).
 	Planned map[string]string `json:"plannedBases"`
-	Entries []syncEntry       `json:"entries"`
+	// PlannedSeeds is the seed version of every kept file not yet settled
+	// before the entries apply (see syncState.Seeds).
+	PlannedSeeds map[string]string `json:"plannedSeeds,omitempty"`
+	Entries      []syncEntry       `json:"entries"`
 }
 
 type syncFile struct {
@@ -189,11 +196,17 @@ func readSyncFile(d *storage.Dir, p string) (syncFile, error) {
 }
 
 // fileDigest is the SHA-256 of the regular file at p, or "" when there is no
-// file; another kind of file is an error.
+// file; another kind of file is an error. A file over the sync limit, which
+// sync never wrote, has the digest digestTooLarge, which matches no write.
 func fileDigest(d *storage.Dir, p string) (string, error) {
 	f, err := readSyncFile(d, p)
+	if errors.Is(err, errSyncTooLarge) {
+		return digestTooLarge, nil
+	}
 	return f.digest, err
 }
+
+const digestTooLarge = "too-large"
 
 // labelStem is the worktree folder's name as a conflict copy label: letters,
 // digits, '_' and '-', any other character as '-', trimmed of '-'. It may be
@@ -415,9 +428,11 @@ func decodeSyncState(im Image) (syncState, error) {
 	if err := d.Decode(&state); err != nil || state.SchemaVersion != 1 || state.Bases == nil {
 		return state, errors.New("invalid sync state")
 	}
-	for p, digest := range state.Bases {
-		if storage.ValidateSelectionPath(p) != nil || !validDigest(digest) {
-			return state, errors.New("invalid sync state")
+	for _, m := range []map[string]string{state.Bases, state.Seeds} {
+		for p, digest := range m {
+			if storage.ValidateSelectionPath(p) != nil || !validDigest(digest) {
+				return state, errors.New("invalid sync state")
+			}
 		}
 	}
 	return state, nil
@@ -580,7 +595,7 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 		}
 	}
 	taken := map[string]bool{}
-	next := syncState{SchemaVersion: 1, Bases: map[string]string{}}
+	next := syncState{SchemaVersion: 1, Bases: map[string]string{}, Seeds: map[string]string{}}
 	objects := map[string][]byte{}
 	entries := []syncEntry{}
 	for _, p := range paths {
@@ -589,8 +604,26 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 		if err != nil {
 			return result, err
 		}
+		// The seed version of a kept file: from the seed on the first sync,
+		// from the state while no sync has settled the file.
+		S := syncFile{}
+		if !B.exists {
+			if data, ok := opts.SeedKept[p]; ok && !stateImage.Exists {
+				S = syncFile{exists: true, data: data, digest: digestBytes(data)}
+			} else if digest, ok := state.Seeds[p]; ok && stateImage.Exists {
+				if data, err = s.readObject(digest); err != nil {
+					return result, err
+				}
+				S = syncFile{exists: true, data: data, digest: digest}
+			}
+			if S.exists {
+				next.Seeds[p] = S.digest
+				objects[S.digest] = S.data
+			}
+		}
 		hold := func(why string) {
-			// Nothing is written for it; its base stays for when it can sync.
+			// Nothing is written for it; its base (or seed version) stays for
+			// when it can sync.
 			if B.exists {
 				next.Bases[p] = B.digest
 				if !stateImage.Exists {
@@ -628,10 +661,6 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 			hold(tooLarge)
 			continue
 		}
-		S := syncFile{}
-		if data, ok := opts.SeedKept[p]; ok && !stateImage.Exists {
-			S = syncFile{exists: true, data: data, digest: digestBytes(data)}
-		}
 		entry, err := s.decide(ctx, p, B, M, W, S, opts.Inbound, label, setup, taken, objects)
 		if err != nil {
 			return result, err
@@ -653,10 +682,11 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 	if opts.Inbound {
 		// A conflict under --outbound-only put this worktree's copy in main
 		// only; a full sync brings it here.
-		copies, err := s.owedCopies(setup, label, mainCopies, wtOdd, objects)
+		copies, held, err := s.owedCopies(setup, label, mainCopies, wtOdd, objects)
 		if err != nil {
 			return result, err
 		}
+		stuck = append(stuck, held...)
 		if len(copies) > 0 {
 			entries = append(entries, copies...)
 			sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
@@ -672,7 +702,7 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 		report(entries, true)
 		return result, nil
 	}
-	finalState := func(entries []syncEntry) syncState { return finalBases(next.Bases, entries) }
+	finalState := func(entries []syncEntry) syncState { return finalBases(next.Bases, next.Seeds, entries) }
 	planned, err := encodeSyncState(finalState(entries))
 	if err != nil {
 		return result, err
@@ -690,7 +720,7 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 	if err != nil {
 		return result, err
 	}
-	j := syncJournal{SchemaVersion: 1, Kind: "sync", ID: id, RepositoryID: s.w.RepositoryID, WorkspaceID: s.w.WorkspaceID, MainWorkspaceID: setup.mainID, MainRoot: setup.mainRoot, Root: s.w.Root, RolesDigest: setup.rolesDigest, Direction: "apply", StateBefore: stateImage, Planned: next.Bases, Entries: entries}
+	j := syncJournal{SchemaVersion: 1, Kind: "sync", ID: id, RepositoryID: s.w.RepositoryID, WorkspaceID: s.w.WorkspaceID, MainWorkspaceID: setup.mainID, MainRoot: setup.mainRoot, Root: s.w.Root, RolesDigest: setup.rolesDigest, Direction: "apply", StateBefore: stateImage, Planned: next.Bases, PlannedSeeds: next.Seeds, Entries: entries}
 	if err = validateSyncJournal(j, s.w.RepositoryID, id); err != nil {
 		return result, err
 	}
@@ -711,13 +741,20 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 	return result, nil
 }
 
-// finalBases is the state after entries apply to the planned bases.
-func finalBases(planned map[string]string, entries []syncEntry) syncState {
+// finalBases is the state after entries apply to the planned bases. A kept
+// file's seed version stays while the file has no base and no sync has
+// settled it: it was held or needed nothing, its entry was skipped, or its
+// entry wrote nothing.
+func finalBases(planned, seeds map[string]string, entries []syncEntry) syncState {
 	out := syncState{SchemaVersion: 1, Bases: map[string]string{}}
 	for p, d := range planned {
 		out.Bases[p] = d
 	}
+	settled := map[string]bool{}
 	for _, e := range entries {
+		if e.Result != "skipped" && e.Result != "worktree-skipped" && len(e.Writes) > 0 {
+			settled[e.Path] = true
+		}
 		b := e.Base
 		switch e.Result {
 		case "skipped":
@@ -731,13 +768,21 @@ func finalBases(planned map[string]string, entries []syncEntry) syncState {
 			out.Bases[e.Path] = b
 		}
 	}
+	for p, d := range seeds {
+		if _, ok := out.Bases[p]; !ok && !settled[p] {
+			if out.Seeds == nil {
+				out.Seeds = map[string]string{}
+			}
+			out.Seeds[p] = d
+		}
+	}
 	return out
 }
 
 // owedCopies plans writing into the worktree the conflict copies with this
 // worktree's label that main has and the worktree doesn't.
-func (s *session) owedCopies(setup *syncSetup, label string, mainCopies, wtOdd map[string]bool, objects map[string][]byte) ([]syncEntry, error) {
-	out := []syncEntry{}
+func (s *session) owedCopies(setup *syncSetup, label string, mainCopies, wtOdd map[string]bool, objects map[string][]byte) ([]syncEntry, []SyncConflict, error) {
+	out, held := []syncEntry{}, []SyncConflict{}
 	for p := range mainCopies {
 		// <file>.conflict-<label>-<n> with exactly this worktree's label
 		i := strings.LastIndex(p, ConflictMarker)
@@ -759,14 +804,15 @@ func (s *session) owedCopies(setup *syncSetup, label string, mainCopies, wtOdd m
 		if _, err := setup.wt.Lstat(p); err == nil || errors.Is(err, syscall.ENOTDIR) {
 			continue
 		} else if !os.IsNotExist(err) {
-			return nil, err
+			return nil, nil, err
 		}
 		C, err := readSyncFile(setup.main, p)
 		if errors.Is(err, errSyncTooLarge) {
+			held = append(held, SyncConflict{Path: p, Reason: "this worktree's conflict copy in the main checkout is " + err.Error() + ", so it isn't copied here; it stays in the main checkout"})
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !C.exists {
 			continue
@@ -774,7 +820,7 @@ func (s *session) owedCopies(setup *syncSetup, label string, mainCopies, wtOdd m
 		objects[C.digest] = C.data
 		out = append(out, syncEntry{Path: p, Role: role.Path, Action: "copy", Writes: []syncWrite{{Side: "worktree", Path: p, After: C.digest, Mode: uint32(C.mode), CAS: true}}})
 	}
-	return out, nil
+	return out, held, nil
 }
 
 // blockedPaths finds the paths sync can't carry, with the reason: a symbolic
@@ -983,6 +1029,11 @@ func (s *session) decide(ctx context.Context, p string, B, M, W, S syncFile, inb
 			entry.Action, entry.Base = "rebase", keep(M)
 		}
 		return entry, nil
+	case !B.exists && S.exists && M.exists != W.exists:
+		// A file the seed kept, gone from one side since: main deleted it
+		// after the seed snapshot that had it, or the worktree deleted its
+		// own copy. Either way a deletion meets a change, as with a base.
+		return entry, conflict()
 	case eq(W, B): // only main changed
 		if !inbound {
 			return entry, nil
@@ -1358,8 +1409,10 @@ func (s *session) collectObjects(workspaceID string) error {
 		return err
 	}
 	keep := map[string]bool{}
-	for _, d := range state.Bases {
-		keep[d] = true
+	for _, m := range []map[string]string{state.Bases, state.Seeds} {
+		for _, d := range m {
+			keep[d] = true
+		}
 	}
 	entries, err := s.meta.ReadDir(syncObjectsPath(workspaceID))
 	if os.IsNotExist(err) {
@@ -1397,9 +1450,11 @@ func validateSyncJournal(j syncJournal, repo, id string) error {
 			return err
 		}
 	}
-	for p, d := range j.Planned {
-		if storage.ValidateSelectionPath(p) != nil || !validDigest(d) {
-			return errors.New("invalid sync journal planned base")
+	for _, m := range []map[string]string{j.Planned, j.PlannedSeeds} {
+		for p, d := range m {
+			if storage.ValidateSelectionPath(p) != nil || !validDigest(d) {
+				return errors.New("invalid sync journal planned base")
+			}
 		}
 	}
 	optional := func(d string) bool { return d == "" || validDigest(d) }
@@ -1512,7 +1567,7 @@ func recoverSync(ctx context.Context, r *gitexec.Runner, cwd, id string, rollbac
 			before, _ := decodeSyncState(j.StateBefore)
 			planned = before.Bases
 		}
-		finalState := func(entries []syncEntry) syncState { return finalBases(planned, entries) }
+		finalState := func(entries []syncEntry) syncState { return finalBases(planned, j.PlannedSeeds, entries) }
 		err = s.applySync(ctx, &j, setup, f, finalState)
 	}
 	if err != nil {
@@ -1550,7 +1605,10 @@ type SyncInfo struct {
 	// found identical; the seed snapshot is the base only for these.
 	// SeedIdentical is nil for a seed journal from before it was recorded.
 	SeedCreated, SeedIdentical map[string]bool
-	Mirrored, MainOnly         []roles.Entry
+	// SeedUnreadable names a seed journal that couldn't be read when none
+	// that could was this worktree's: the seed versions may be missing.
+	SeedUnreadable     string
+	Mirrored, MainOnly []roles.Entry
 }
 
 // ReadSyncInfo checks that cwd's worktree can sync and returns its SyncInfo,
@@ -1575,21 +1633,22 @@ func ReadSyncInfo(ctx context.Context, r *gitexec.Runner, cwd string) (SyncInfo,
 		return info, err
 	}
 	info.Stateless = !im.Exists
-	info.SeedSource, info.SeedSnapshot, info.SeedCreated, info.SeedIdentical, err = s.seededFrom()
+	info.SeedSource, info.SeedSnapshot, info.SeedCreated, info.SeedIdentical, info.SeedUnreadable, err = s.seededFrom()
 	return info, err
 }
 
 // seededFrom returns the source workspace and snapshot of the committed seed
 // that initialized this workspace, if any, the files it created and the
 // files it found identical (nil when the journal predates that record).
-func (s *session) seededFrom() (string, string, map[string]bool, map[string]bool, error) {
+func (s *session) seededFrom() (string, string, map[string]bool, map[string]bool, string, error) {
 	entries, err := s.meta.ReadDir("transactions/completed")
 	if os.IsNotExist(err) {
-		return "", "", nil, nil, nil
+		return "", "", nil, nil, "", nil
 	}
 	if err != nil {
-		return "", "", nil, nil, err
+		return "", "", nil, nil, "", err
 	}
+	unreadable := ""
 	for _, entry := range entries {
 		name := entry.Name()
 		if !strings.HasPrefix(name, "seed-") || !strings.HasSuffix(name, ".json") || !entry.Type().IsRegular() {
@@ -1597,6 +1656,9 @@ func (s *session) seededFrom() (string, string, map[string]bool, map[string]bool
 		}
 		j, err := readSeed(s.meta, "transactions/completed/"+name)
 		if err != nil {
+			if unreadable == "" {
+				unreadable = name + ": " + err.Error()
+			}
 			continue
 		}
 		if j.WorkspaceID == s.w.WorkspaceID && j.Outcome == "committed" {
@@ -1611,10 +1673,10 @@ func (s *session) seededFrom() (string, string, map[string]bool, map[string]bool
 					identical[p] = true
 				}
 			}
-			return j.Source, j.Snapshot, created, identical, nil
+			return j.Source, j.Snapshot, created, identical, "", nil
 		}
 	}
-	return "", "", nil, nil, nil
+	return "", "", nil, nil, unreadable, nil
 }
 
 // ListRoleFiles lists the regular files under e in the folder root, without

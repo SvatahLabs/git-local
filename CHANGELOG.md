@@ -30,8 +30,9 @@ rebuilt distributable always gets a new patch version.
   destination files under mirrored paths: identical files count as seeded
   (and keep the seed snapshot as their base), and a sync merges a different
   one against the seed snapshot, or carries one side, only when no line of
-  either side would be lost and no edit main made since the seed is undone;
-  anything else becomes a conflict copy. Files elsewhere
+  either side would be lost and no edit main made since the seed is undone,
+  even when the first sync couldn't carry the file; anything else, including
+  a deletion on one side since the seed, becomes a conflict copy. Files elsewhere
   in the selection still refuse.
 
 ## 1.0.0 (2026-10-19)

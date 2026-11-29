@@ -139,6 +139,9 @@ func run(ctx context.Context, r *gitexec.Runner, cwd string, opts Options) (Resu
 	if err != nil {
 		return result, err
 	}
+	if info.Stateless && info.SeedUnreadable != "" {
+		result.Warnings = append(result.Warnings, "could not read the seed journal "+info.SeedUnreadable+"; if it is this worktree's, this first sync ran without the seed's versions of the files: check that main's changes since the seed were kept")
+	}
 	result.MainOnlyWrites, err = mainOnlyWrites(ctx, info, seed)
 	if err != nil {
 		result.Warnings = append(result.Warnings, "could not list writes to main-only paths: "+err.Error())

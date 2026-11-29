@@ -125,7 +125,8 @@ add. Nested folders are carried. A binary file (one holding a NUL byte) is
 carried when one side alone changed it; otherwise it is a conflict. A path
 it can't carry is reported as a conflict with a reason, and nothing is
 written for it until it is fixed; the other files are still carried: a file
-over 16 MiB, a symbolic link or special file (or one in place of a folder),
+over 16 MiB (or a conflict copy owed to the worktree that is), a symbolic
+link or special file (or one in place of a folder),
 including for the files under such a folder, a file in one checkout where
 the other has a folder, and, when either checkout's file system ignores case
 (or `core.ignorecase` is set), file or folder names that differ only in case
@@ -136,8 +137,8 @@ conflict too, since it is likely a file of your own (or an old copy):
 rename or delete it.
 
 3.5 A write into the worktree is compare-and-swap: when the worktree file
-changed after the sync read it, that file is skipped and reported, and the
-next sync carries it.
+changed after the sync read it (including growing past 16 MiB), that file
+is skipped and reported, and the next sync carries it.
 
 3.6 A worktree file under a main-only path that differs from the main
 checkout and from the seed is listed under main-only writes and never
@@ -160,9 +161,14 @@ copy shares no history with main's. The seed snapshot holds main's version
 at seed time, so when the worktree's copy just adds lines to it, the copy is
 merged against it and main's edits since the seed are kept. Otherwise main's
 file is taken when it just adds lines to the worktree's, and anything else
-is a conflict copy. A file the seed wrote or found identical has the seed
+is a conflict copy. When main deleted the file since the seed snapshot, or
+the worktree deleted its own copy, the deletion meets a change: it is a
+conflict, as in 3.4. The seed's version of such a file is kept until a sync
+settles it, so a file the first sync couldn't carry (3.4) is still merged
+against it later. A file the seed wrote or found identical has the seed
 snapshot as its base, so a change or deletion made in the worktree before
-the first sync is carried. Files elsewhere in the selection, and
+the first sync is carried. When the seed journal can't be read, the first
+sync runs without these versions and warns. Files elsewhere in the selection, and
 existing files in any destination other than a linked worktree of a
 repository whose main checkout is initialized, still refuse.
 

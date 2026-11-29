@@ -314,3 +314,31 @@ func TestRunListsAreEmptyOnError(t *testing.T) {
 		t.Fatalf("%+v", result)
 	}
 }
+
+// GL-154 fix pass 3 M2: a seed journal that can't be read leaves the first
+// sync without the seed's versions; the sync says so.
+func TestUnreadableSeedJournalIsReported(t *testing.T) {
+	repo, g := mainRepo(t)
+	linked := worktree(t, repo, "wt-a")
+	put(t, linked, ".handovers/page.md", "one\ntwo\nthree\nfour\n")
+	if _, err := seed.Run(ctx, g, linked, "main", nil); err != nil {
+		t.Fatal(err)
+	}
+	journals, err := filepath.Glob(filepath.Join(repo.Root, ".git", "gitlocal", "transactions", "completed", "seed-*.json"))
+	if err != nil || len(journals) != 1 {
+		t.Fatal(journals, err)
+	}
+	if err = os.WriteFile(journals[0], []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	synced, err := Run(ctx, g, linked, Options{Inbound: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(synced.Warnings) != 1 || !strings.Contains(synced.Warnings[0], filepath.Base(journals[0])) {
+		t.Fatal(synced.Warnings)
+	}
+	if synced, err = Run(ctx, g, linked, Options{Inbound: true}); err != nil || len(synced.Warnings) != 0 {
+		t.Fatal(synced.Warnings, err)
+	}
+}
