@@ -215,3 +215,43 @@ func TestRunRejectsAnInvalidWriter(t *testing.T) {
 		t.Fatal("invalid writer accepted")
 	}
 }
+
+// GL-154 fix pass #1 (F1): a stale copy the seed kept never overwrites main.
+// The seed snapshot is no common base for it: a side is carried only when it
+// just adds lines to the other, and anything else is a conflict copy.
+func TestSeedKeptStaleCopyNeverOverwritesMain(t *testing.T) {
+	repo, g := mainRepo(t)
+	linked := worktree(t, repo, "wt-a")
+	put(t, linked, ".handovers/page.md", "one\ntwo\n")  // copied before "three"
+	put(t, linked, ".handovers/same.md", "rewritten\n") // diverged
+	result, err := seed.Run(ctx, g, linked, "main", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(result.Kept, []string{".handovers/page.md", ".handovers/same.md"}) {
+		t.Fatal(result)
+	}
+	synced, err := Run(ctx, g, linked, Options{Inbound: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(synced.Inbound, []string{".handovers/page.md"}) || len(synced.Outbound) != 0 || len(synced.Conflicts) != 1 || synced.Conflicts[0].Path != ".handovers/same.md" {
+		t.Fatal(synced.SyncResult)
+	}
+	expect(t, repo.Root, ".handovers/page.md", "one\ntwo\nthree\n")
+	expect(t, linked, ".handovers/page.md", "one\ntwo\nthree\n")
+	expect(t, repo.Root, ".handovers/same.md", "same\n")
+	expect(t, repo.Root, synced.Conflicts[0].Copy, "rewritten\n")
+}
+
+// GL-154 fix pass (F9): a failed sync still reports empty lists, never null.
+func TestRunListsAreEmptyOnError(t *testing.T) {
+	repo, g := mainRepo(t)
+	result, err := Run(ctx, g, repo.Root, Options{Inbound: true})
+	if err == nil {
+		t.Fatal("sync ran in the main checkout")
+	}
+	if result.Outbound == nil || result.Inbound == nil || result.Merged == nil || result.Conflicts == nil || result.Skipped == nil || result.MainOnlyWrites == nil {
+		t.Fatalf("%+v", result)
+	}
+}

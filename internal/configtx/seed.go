@@ -262,6 +262,9 @@ func seed(ctx context.Context, r *gitexec.Runner, cwd string, planner SeedPlanne
 	// Files already in the destination are refused, except under mirrored
 	// roles (S6): there an identical file counts as seeded and a different one
 	// stays for git local sync, which merges it against the seed snapshot.
+	// Only a destination that can sync (a linked worktree with the main
+	// checkout's workspace) keeps files this way; anywhere else nothing would
+	// ever merge them.
 	existing := false
 	if len(validated.Entries) != 0 {
 		set, e := s.readRoles()
@@ -269,8 +272,10 @@ func seed(ctx context.Context, r *gitexec.Runner, cwd string, planner SeedPlanne
 			return result, e
 		}
 		mirrored := roles.Set{Roles: set.Paths(roles.Mirrored)}
+		main, _, hasMain := s.mainSource(ctx)
+		canSync := hasMain && main.ID != s.w.WorkspaceID && cleanRoot(s.w.Admin) != cleanRoot(s.w.Common)
 		for _, entry := range validated.Entries {
-			if _, ok := mirrored.Lookup(entry.Path); !ok {
+			if _, ok := mirrored.Lookup(entry.Path); !ok || !canSync {
 				return result, fmt.Errorf("%w: destination already has files inside the source selection", storage.ErrConflict)
 			}
 		}

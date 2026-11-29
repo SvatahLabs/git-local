@@ -4,6 +4,7 @@ package textmerge
 import (
 	"bytes"
 	"context"
+	"errors"
 
 	"github.com/SvatahLabs/git-local/internal/gitexec"
 )
@@ -37,15 +38,22 @@ func PureInserts(base, side []byte) bool {
 }
 
 // Merge3 merges ours and theirs against base with git merge-file. When the
-// plain merge clashes and both sides only inserted lines, it keeps both
-// insertions (--union) and reports a clean merge.
+// plain merge clashes and both sides only inserted lines into a base that has
+// some, it keeps both insertions (--union) and reports a clean merge. A result
+// over gitexec.MergeLimit is not clean.
 func Merge3(ctx context.Context, r *gitexec.Runner, ours, base, theirs []byte) ([]byte, bool, error) {
 	merged, clean, err := r.MergeFile(ctx, ours, base, theirs, false)
+	if errors.Is(err, gitexec.ErrMergeTooLarge) {
+		return nil, false, nil
+	}
 	if err != nil || clean {
 		return merged, clean, err
 	}
-	if PureInserts(base, ours) && PureInserts(base, theirs) {
+	if len(base) > 0 && PureInserts(base, ours) && PureInserts(base, theirs) {
 		merged, _, err = r.MergeFile(ctx, ours, base, theirs, true)
+		if errors.Is(err, gitexec.ErrMergeTooLarge) {
+			return nil, false, nil
+		}
 		return merged, err == nil, err
 	}
 	return merged, false, nil

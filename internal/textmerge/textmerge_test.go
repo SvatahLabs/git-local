@@ -1,6 +1,7 @@
 package textmerge
 
 import (
+	"bytes"
 	"context"
 	"testing"
 
@@ -55,5 +56,16 @@ func TestMerge3(t *testing.T) {
 	_, clean, err = Merge3(ctx, r, []byte("one\nthree\nwt\n"), []byte(base), []byte(base+"main\n"))
 	if err != nil || clean {
 		t.Fatal("removal merged by union", clean, err)
+	}
+	// Two unrelated files with no common base are not "both appended".
+	_, clean, err = Merge3(ctx, r, []byte("worktree file\n"), nil, []byte("main file\n"))
+	if err != nil || clean {
+		t.Fatal("empty base merged by union", clean, err)
+	}
+	// A union over the merge limit is a clash, not an error.
+	n := gitexec.MergeLimit * 3 / 10
+	_, clean, err = Merge3(ctx, r, append([]byte(base), bytes.Repeat([]byte("w\n"), n)...), []byte(base), append([]byte(base), bytes.Repeat([]byte("m\n"), n)...))
+	if err != nil || clean {
+		t.Fatal("oversized union", clean, err)
 	}
 }

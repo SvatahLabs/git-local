@@ -6,6 +6,7 @@
 package contextsync
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
@@ -15,11 +16,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/SvatahLabs/git-local/internal/configtx"
 	"github.com/SvatahLabs/git-local/internal/gitexec"
 	"github.com/SvatahLabs/git-local/internal/history"
 	"github.com/SvatahLabs/git-local/internal/roles"
+	"github.com/SvatahLabs/git-local/internal/storage"
 )
 
 // DefaultWriter labels the snapshots a sync takes when no writer is given.
@@ -54,8 +57,30 @@ func covered(entries []roles.Entry, p string) bool {
 	return ok
 }
 
-// Run syncs the worktree that holds cwd.
+// Run syncs the worktree that holds cwd. Its result's lists are never nil,
+// even with an error.
 func Run(ctx context.Context, r *gitexec.Runner, cwd string, opts Options) (Result, error) {
+	result, err := run(ctx, r, cwd, opts)
+	fill(&result)
+	return result, err
+}
+
+// fill gives the result's nil lists an empty value, so JSON shows [].
+func fill(result *Result) {
+	for _, list := range []*[]string{&result.Outbound, &result.Inbound, &result.Merged, &result.Skipped} {
+		if *list == nil {
+			*list = []string{}
+		}
+	}
+	if result.Conflicts == nil {
+		result.Conflicts = []configtx.SyncConflict{}
+	}
+	if result.MainOnlyWrites == nil {
+		result.MainOnlyWrites = []MainOnlyWrite{}
+	}
+}
+
+func run(ctx context.Context, r *gitexec.Runner, cwd string, opts Options) (Result, error) {
 	result := Result{MainOnlyWrites: []MainOnlyWrite{}}
 	if opts.Writer == "" {
 		opts.Writer = DefaultWriter
@@ -75,9 +100,14 @@ func Run(ctx context.Context, r *gitexec.Runner, cwd string, opts Options) (Resu
 		}
 		seed = &snapshot
 	}
-	var bases map[string][]byte
+	var bases, kept map[string][]byte
 	if info.Stateless && seed != nil {
-		bases = map[string][]byte{}
+		bases, kept = map[string][]byte{}, map[string][]byte{}
+		wt, e := storage.OpenDir(info.Root)
+		if e != nil {
+			return result, e
+		}
+		defer wt.Close()
 		for p, file := range seed.Files {
 			if file.Mode == "120000" || seed.Metadata.EncryptedDigests[p] != "" || !covered(info.Mirrored, p) {
 				continue
@@ -86,10 +116,23 @@ func Run(ctx context.Context, r *gitexec.Runner, cwd string, opts Options) (Resu
 			if e != nil {
 				return result, e
 			}
+			// A file the seed kept (the worktree had its own copy) shares no
+			// history with main's: its seed version is no base (configtx
+			// decide).
+			if !info.SeedCreated[p] {
+				same, e := sameFile(wt, p, data)
+				if e != nil {
+					return result, e
+				}
+				if !same {
+					kept[p] = data
+					continue
+				}
+			}
 			bases[p] = data
 		}
 	}
-	result.SyncResult, err = configtx.Sync(ctx, r, cwd, configtx.SyncOptions{Inbound: opts.Inbound, DryRun: opts.DryRun, SeedBases: bases})
+	result.SyncResult, err = configtx.Sync(ctx, r, cwd, configtx.SyncOptions{Inbound: opts.Inbound, DryRun: opts.DryRun, SeedBases: bases, SeedKept: kept})
 	if err != nil {
 		return result, err
 	}
@@ -114,7 +157,11 @@ func snapshot(ctx context.Context, r *gitexec.Runner, result *Result, writer, ro
 		}
 		message := "sync: " + strings.Join(side.paths, ", ")
 		if len(message) > 200 {
-			message = message[:200]
+			cut := 200
+			for cut > 0 && !utf8.RuneStart(message[cut]) {
+				cut--
+			}
+			message = message[:cut]
 		}
 		snap, err := history.CommitScoped(ctx, r, side.root, message, writer, side.paths)
 		if err != nil {
@@ -211,5 +258,22 @@ func Recover(ctx context.Context, r *gitexec.Runner, cwd, id string, rollback bo
 	result := Result{MainOnlyWrites: []MainOnlyWrite{}}
 	var err error
 	result.SyncResult, err = configtx.RecoverSync(ctx, r, cwd, id, rollback)
+	fill(&result)
 	return result, err
+}
+
+// sameFile reports whether the regular file p in d holds exactly data.
+func sameFile(d *storage.Dir, p string, data []byte) (bool, error) {
+	info, err := d.Lstat(p)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(data)) {
+		return false, err
+	}
+	now, err := d.ReadFile(p, info.Size())
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(now, data), nil
 }

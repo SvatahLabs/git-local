@@ -11,6 +11,9 @@ import (
 // MergeLimit caps each input and the result of MergeFile.
 const MergeLimit = 16 << 20
 
+// ErrMergeTooLarge is MergeFile's error for a result over MergeLimit.
+var ErrMergeTooLarge = errors.New("merge result exceeds limit")
+
 type limitedBuffer struct {
 	buf      bytes.Buffer
 	overflow bool
@@ -19,7 +22,7 @@ type limitedBuffer struct {
 func (b *limitedBuffer) Write(p []byte) (int, error) {
 	if b.buf.Len()+len(p) > MergeLimit {
 		b.overflow = true
-		return 0, errors.New("merge result exceeds limit")
+		return 0, ErrMergeTooLarge
 	}
 	return b.buf.Write(p)
 }
@@ -63,7 +66,7 @@ func (r *Runner) MergeFile(ctx context.Context, ours, base, theirs []byte, union
 	var out limitedBuffer
 	_, err = r.runOutput(ctx, dir, true, nil, nil, nil, &out, args...)
 	if out.overflow {
-		return nil, false, errors.New("merge result exceeds limit")
+		return nil, false, ErrMergeTooLarge
 	}
 	var gitErr *Error
 	if errors.As(err, &gitErr) && gitErr.Code > 0 && gitErr.Code < 128 {

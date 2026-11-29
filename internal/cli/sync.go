@@ -50,9 +50,12 @@ func reportSync(c *cobra.Command, result contextsync.Result, err error) error {
 		}
 	}
 	for _, conflict := range result.Conflicts {
-		if conflict.Copy == "" {
+		switch {
+		case conflict.Reason != "":
+			fmt.Fprintf(out, "conflict: %s (not carried: %s)\n", conflict.Path, conflict.Reason)
+		case conflict.Copy == "":
 			fmt.Fprintf(out, "conflict: %s (main kept its version; this worktree deleted the file)\n", conflict.Path)
-		} else {
+		default:
 			fmt.Fprintf(out, "conflict: %s (main kept its version; this worktree's is %s)\n", conflict.Path, conflict.Copy)
 		}
 		lines++

@@ -12,9 +12,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/SvatahLabs/git-local/internal/gitexec"
 	"github.com/SvatahLabs/git-local/internal/roles"
@@ -49,12 +51,15 @@ func syncObjectPath(id, digest string) string {
 // SyncOptions controls one sync. Inbound writes main's changes into the
 // worktree; without it the sync only carries the worktree's changes out (the
 // mode for a session that is running). SeedBases are the first sync's bases,
-// read from the seed snapshot; they are used only while the worktree has no
-// sync state.
+// read from the seed snapshot; SeedKept holds the seed snapshot's version of
+// the files the seed kept because the worktree had its own, which are no
+// common base (see decide). Both are used only while the worktree has no sync
+// state.
 type SyncOptions struct {
 	Inbound   bool
 	DryRun    bool
 	SeedBases map[string][]byte
+	SeedKept  map[string][]byte
 }
 
 // SyncConflict names a file whose two sides clashed and the copy that holds
@@ -62,6 +67,10 @@ type SyncOptions struct {
 type SyncConflict struct {
 	Path string `json:"path"`
 	Copy string `json:"copy,omitempty"`
+	// Reason is set for a path the sync can't carry at all (a symbolic link,
+	// a file on one side and a folder on the other, names differing only in
+	// case); nothing is written for it and its base stays.
+	Reason string `json:"reason,omitempty"`
 }
 
 // SyncResult reports a sync. MainPaths and WorktreePaths are the role paths
@@ -113,20 +122,24 @@ type syncEntry struct {
 }
 
 type syncJournal struct {
-	SchemaVersion   int         `json:"schemaVersion"`
-	Kind            string      `json:"kind"`
-	ID              string      `json:"id"`
-	RepositoryID    string      `json:"repositoryId"`
-	WorkspaceID     string      `json:"workspaceId"`
-	MainWorkspaceID string      `json:"mainWorkspaceId"`
-	MainRoot        string      `json:"mainRoot"`
-	Root            string      `json:"root"`
-	RolesDigest     string      `json:"rolesDigest"`
-	Direction       string      `json:"direction"`
-	Outcome         string      `json:"outcome,omitempty"`
-	StateBefore     Image       `json:"stateBefore"`
-	StateAfter      *Image      `json:"stateAfter,omitempty"`
-	Entries         []syncEntry `json:"entries"`
+	SchemaVersion   int    `json:"schemaVersion"`
+	Kind            string `json:"kind"`
+	ID              string `json:"id"`
+	RepositoryID    string `json:"repositoryId"`
+	WorkspaceID     string `json:"workspaceId"`
+	MainWorkspaceID string `json:"mainWorkspaceId"`
+	MainRoot        string `json:"mainRoot"`
+	Root            string `json:"root"`
+	RolesDigest     string `json:"rolesDigest"`
+	Direction       string `json:"direction"`
+	Outcome         string `json:"outcome,omitempty"`
+	StateBefore     Image  `json:"stateBefore"`
+	StateAfter      *Image `json:"stateAfter,omitempty"`
+	// Planned is the base of every path before the entries apply, so a
+	// resumed sync keeps the bases of paths without an entry (the seed's on a
+	// first sync).
+	Planned map[string]string `json:"plannedBases"`
+	Entries []syncEntry       `json:"entries"`
 }
 
 type syncFile struct {
@@ -191,12 +204,24 @@ func conflictLabel(root, workspaceID string) string {
 	return label
 }
 
+// conflictCopy matches the names sync gives conflict copies:
+// <file>.conflict-<label>-<n>, the label as conflictLabel makes it.
+var conflictCopy = regexp.MustCompile(`\.conflict-[A-Za-z0-9_-]{1,64}-[1-9][0-9]*$`)
+
 func carried(name string) bool {
-	return !strings.Contains(name, ConflictMarker) && !storage.IsTempName(name) && !strings.HasPrefix(name, ".gitlocal-tmp-")
+	return !conflictCopy.MatchString(name) && !storage.IsTempName(name) && !strings.HasPrefix(name, ".gitlocal-tmp-")
 }
 
-// listRole adds the regular files under role e that selected accepts.
-func listRole(ctx context.Context, d *storage.Dir, e roles.Entry, selected func(string) bool, out map[string]bool) error {
+// listRole adds the regular files under role e that selected accepts to out,
+// to odd every other entry that isn't a folder (a symbolic link, a special
+// file) and a role root of the wrong kind, and to copies the conflict copies;
+// odd and copies may be nil.
+func listRole(ctx context.Context, d *storage.Dir, e roles.Entry, selected func(string) bool, out, odd, copies map[string]bool) error {
+	mark := func(p string) {
+		if odd != nil && selected(p) {
+			odd[p] = true
+		}
+	}
 	var walk func(p string) error
 	walk = func(p string) error {
 		if err := ctx.Err(); err != nil {
@@ -216,8 +241,16 @@ func listRole(ctx context.Context, d *storage.Dir, e roles.Entry, selected func(
 				if err = walk(child); err != nil {
 					return err
 				}
-			case entry.Type().IsRegular() && carried(entry.Name()) && selected(child):
-				out[child] = true
+			case !carried(entry.Name()):
+				if copies != nil && entry.Type().IsRegular() && conflictCopy.MatchString(entry.Name()) && selected(child) {
+					copies[child] = true
+				}
+			case entry.Type().IsRegular():
+				if selected(child) {
+					out[child] = true
+				}
+			default:
+				mark(child)
 			}
 		}
 		return nil
@@ -232,10 +265,13 @@ func listRole(ctx context.Context, d *storage.Dir, e roles.Entry, selected func(
 	if e.Kind == "file" {
 		if info.Mode().IsRegular() && selected(e.Path) {
 			out[e.Path] = true
+		} else {
+			mark(e.Path)
 		}
 		return nil
 	}
 	if !info.IsDir() {
+		mark(e.Path)
 		return nil
 	}
 	return walk(e.Path)
@@ -425,16 +461,17 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 		return syncFile{exists: true, data: data, digest: digest}, nil
 	}
 	mainFiles, wtFiles := map[string]bool{}, map[string]bool{}
+	mainOdd, wtOdd, mainCopies := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, e := range setup.mirrored {
-		if err = listRole(ctx, setup.main, e, setup.mainState.Selected, mainFiles); err != nil {
+		if err = listRole(ctx, setup.main, e, setup.mainState.Selected, mainFiles, mainOdd, mainCopies); err != nil {
 			return result, err
 		}
-		if err = listRole(ctx, setup.wt, e, setup.state.Selected, wtFiles); err != nil {
+		if err = listRole(ctx, setup.wt, e, setup.state.Selected, wtFiles, wtOdd, nil); err != nil {
 			return result, err
 		}
 	}
 	all := map[string]bool{}
-	for _, m := range []map[string]bool{mainFiles, wtFiles} {
+	for _, m := range []map[string]bool{mainFiles, wtFiles, mainOdd, wtOdd} {
 		for p := range m {
 			all[p] = true
 		}
@@ -444,22 +481,43 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 	}
 	paths := make([]string, 0, len(all))
 	for p := range all {
-		paths = append(paths, p)
+		// the base of a path that is no longer mirrored is dropped
+		if _, ok := (roles.Set{Roles: setup.mirrored}).Lookup(p); ok && setup.mainState.Selected(p) && setup.state.Selected(p) {
+			paths = append(paths, p)
+		}
 	}
 	sort.Strings(paths)
+	blocked, err := s.blockedPaths(setup, paths, mainFiles, wtFiles, mainOdd, wtOdd)
+	if err != nil {
+		return result, err
+	}
+	stuck := []SyncConflict{}
+	report := func(entries []syncEntry, planned bool) {
+		summarize(&result, entries, planned)
+		result.Conflicts = append(result.Conflicts, stuck...)
+		sort.SliceStable(result.Conflicts, func(i, j int) bool { return result.Conflicts[i].Path < result.Conflicts[j].Path })
+	}
 	label := conflictLabel(s.w.Root, s.w.WorkspaceID)
 	taken := map[string]bool{}
 	next := syncState{SchemaVersion: 1, Bases: map[string]string{}}
 	objects := map[string][]byte{}
 	entries := []syncEntry{}
 	for _, p := range paths {
-		role, ok := roles.Set{Roles: setup.mirrored}.Lookup(p)
-		if !ok || !setup.mainState.Selected(p) || !setup.state.Selected(p) {
-			continue // the base of a path that is no longer mirrored is dropped
-		}
+		role, _ := roles.Set{Roles: setup.mirrored}.Lookup(p)
 		B, err := base(p)
 		if err != nil {
 			return result, err
+		}
+		if why, ok := blocked[p]; ok {
+			// Nothing is written for it; its base stays for when it can sync.
+			if B.exists {
+				next.Bases[p] = B.digest
+				if !stateImage.Exists {
+					objects[B.digest] = B.data
+				}
+			}
+			stuck = append(stuck, SyncConflict{Path: p, Reason: why})
+			continue
 		}
 		M, W := syncFile{}, syncFile{}
 		if mainFiles[p] {
@@ -472,7 +530,11 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 				return result, err
 			}
 		}
-		entry, err := s.decide(ctx, p, B, M, W, opts.Inbound, label, setup, taken, objects)
+		S := syncFile{}
+		if data, ok := opts.SeedKept[p]; ok && !stateImage.Exists {
+			S = syncFile{exists: true, data: data, digest: digestBytes(data)}
+		}
+		entry, err := s.decide(ctx, p, B, M, W, S, opts.Inbound, label, setup, taken, objects)
 		if err != nil {
 			return result, err
 		}
@@ -490,6 +552,18 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 		}
 		entries = append(entries, entry)
 	}
+	if opts.Inbound {
+		// A conflict under --outbound-only put this worktree's copy in main
+		// only; a full sync brings it here.
+		copies, err := s.owedCopies(setup, label, mainCopies, wtOdd, objects)
+		if err != nil {
+			return result, err
+		}
+		if len(copies) > 0 {
+			entries = append(entries, copies...)
+			sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+		}
+	}
 	for i := range entries {
 		e := &entries[i]
 		if len(e.Writes) == 0 {
@@ -497,35 +571,16 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 		}
 	}
 	if opts.DryRun {
-		summarize(&result, entries, true)
+		report(entries, true)
 		return result, nil
 	}
-	finalState := func(entries []syncEntry) syncState {
-		out := syncState{SchemaVersion: 1, Bases: map[string]string{}}
-		for p, d := range next.Bases {
-			out.Bases[p] = d
-		}
-		for _, e := range entries {
-			b := e.Base
-			switch e.Result {
-			case "skipped":
-				continue
-			case "worktree-skipped":
-				b = e.BaseIfSkipped
-			}
-			if b == "" {
-				delete(out.Bases, e.Path)
-			} else {
-				out.Bases[e.Path] = b
-			}
-		}
-		return out
-	}
+	finalState := func(entries []syncEntry) syncState { return finalBases(next.Bases, entries) }
 	planned, err := encodeSyncState(finalState(entries))
 	if err != nil {
 		return result, err
 	}
 	if len(entries) == 0 && same(planned, stateImage) {
+		report(nil, false)
 		return result, nil
 	}
 	for _, data := range objects {
@@ -537,7 +592,7 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 	if err != nil {
 		return result, err
 	}
-	j := syncJournal{SchemaVersion: 1, Kind: "sync", ID: id, RepositoryID: s.w.RepositoryID, WorkspaceID: s.w.WorkspaceID, MainWorkspaceID: setup.mainID, MainRoot: setup.mainRoot, Root: s.w.Root, RolesDigest: setup.rolesDigest, Direction: "apply", StateBefore: stateImage, Entries: entries}
+	j := syncJournal{SchemaVersion: 1, Kind: "sync", ID: id, RepositoryID: s.w.RepositoryID, WorkspaceID: s.w.WorkspaceID, MainWorkspaceID: setup.mainID, MainRoot: setup.mainRoot, Root: s.w.Root, RolesDigest: setup.rolesDigest, Direction: "apply", StateBefore: stateImage, Planned: next.Bases, Entries: entries}
 	if err = validateSyncJournal(j, s.w.RepositoryID, id); err != nil {
 		return result, err
 	}
@@ -554,13 +609,160 @@ func syncRun(ctx context.Context, r *gitexec.Runner, cwd string, opts SyncOption
 	if err = s.applySync(ctx, &j, setup, f, finalState); err != nil {
 		return result, withRecovery(id, err)
 	}
-	summarize(&result, j.Entries, false)
+	report(j.Entries, false)
 	return result, nil
 }
 
+// finalBases is the state after entries apply to the planned bases.
+func finalBases(planned map[string]string, entries []syncEntry) syncState {
+	out := syncState{SchemaVersion: 1, Bases: map[string]string{}}
+	for p, d := range planned {
+		out.Bases[p] = d
+	}
+	for _, e := range entries {
+		b := e.Base
+		switch e.Result {
+		case "skipped":
+			continue
+		case "worktree-skipped":
+			b = e.BaseIfSkipped
+		}
+		if b == "" {
+			delete(out.Bases, e.Path)
+		} else {
+			out.Bases[e.Path] = b
+		}
+	}
+	return out
+}
+
+// owedCopies plans writing into the worktree the conflict copies with this
+// worktree's label that main has and the worktree doesn't.
+func (s *session) owedCopies(setup *syncSetup, label string, mainCopies, wtOdd map[string]bool, objects map[string][]byte) ([]syncEntry, error) {
+	out := []syncEntry{}
+	for p := range mainCopies {
+		// <file>.conflict-<label>-<n> with exactly this worktree's label
+		i := strings.LastIndex(p, ConflictMarker)
+		if i <= 0 {
+			continue
+		}
+		rest := p[i+len(ConflictMarker):]
+		role, ok := roles.Set{Roles: setup.mirrored}.Lookup(p)
+		if !strings.HasPrefix(rest, label+"-") || strings.Trim(rest[len(label)+1:], "0123456789") != "" || !ok || !setup.state.Selected(p) {
+			continue
+		}
+		odd := false
+		for q := path.Dir(p); q != "." && q != "/"; q = path.Dir(q) {
+			odd = odd || wtOdd[q]
+		}
+		if odd {
+			continue
+		}
+		if _, err := setup.wt.Lstat(p); err == nil || errors.Is(err, syscall.ENOTDIR) {
+			continue
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+		C, err := readSyncFile(setup.main, p)
+		if err != nil {
+			return nil, err
+		}
+		if !C.exists {
+			continue
+		}
+		objects[C.digest] = C.data
+		out = append(out, syncEntry{Path: p, Role: role.Path, Action: "copy", Writes: []syncWrite{{Side: "worktree", Path: p, After: C.digest, Mode: uint32(C.mode), CAS: true}}})
+	}
+	return out, nil
+}
+
+// blockedPaths finds the paths sync can't carry, with the reason: a symbolic
+// link or special file at the path or a folder above it, a file in one
+// checkout where the other has a folder, and, on a case-insensitive file
+// system, names that differ only in case. Applying a write to any of them
+// would fail halfway or lose a file.
+func (s *session) blockedPaths(setup *syncSetup, paths []string, mainFiles, wtFiles, mainOdd, wtOdd map[string]bool) (map[string]string, error) {
+	blocked := map[string]string{}
+	current, dirs := map[string]bool{}, map[string]bool{}
+	for _, m := range []map[string]bool{mainFiles, wtFiles} {
+		for p := range m {
+			current[p] = true
+			for q := path.Dir(p); q != "." && q != "/"; q = path.Dir(q) {
+				dirs[q] = true
+			}
+		}
+	}
+	sides := []struct {
+		name       string
+		d          *storage.Dir
+		files, odd map[string]bool
+	}{{"main checkout", setup.main, mainFiles, mainOdd}, {"worktree", setup.wt, wtFiles, wtOdd}}
+	typeClash := func(q string) string {
+		return fmt.Sprintf("%s is a file in one checkout and a folder in the other; make them the same kind", q)
+	}
+	for _, p := range paths {
+		if !current[p] && !mainOdd[p] && !wtOdd[p] {
+			continue // gone from both sides: only its base is dropped, nothing is written
+		}
+		why := ""
+		for q := p; why == "" && q != "." && q != "/"; q = path.Dir(q) {
+			for _, side := range sides {
+				if side.odd[q] {
+					why = fmt.Sprintf("%s is a symbolic link or special file in the %s; sync carries regular files only", q, side.name)
+					break
+				}
+			}
+			if why == "" && q != p && current[q] {
+				why = typeClash(q)
+			}
+		}
+		if why == "" && current[p] && dirs[p] {
+			why = typeClash(p)
+		}
+		for _, side := range sides {
+			if why != "" || side.files[p] {
+				continue
+			}
+			info, err := side.d.Lstat(p)
+			switch {
+			case err == nil && info.IsDir():
+				why = typeClash(p)
+			case err == nil:
+			case errors.Is(err, syscall.ENOTDIR):
+				why = fmt.Sprintf("a folder above %s is a file in the %s; make them the same kind", p, side.name)
+			case !os.IsNotExist(err):
+				return nil, err
+			}
+		}
+		if why != "" {
+			blocked[p] = why
+		}
+	}
+	if s.ignoreCase {
+		// Names that differ only in case are one file here; carrying them
+		// would write one and delete the other.
+		groups := map[string][]string{}
+		for p := range current {
+			groups[strings.ToLower(p)] = append(groups[strings.ToLower(p)], p)
+		}
+		for _, g := range groups {
+			if len(g) < 2 {
+				continue
+			}
+			sort.Strings(g)
+			for _, p := range g {
+				if blocked[p] == "" {
+					blocked[p] = fmt.Sprintf("names differ only in case (%s); rename it the same way in both checkouts", strings.Join(g, ", "))
+				}
+			}
+		}
+	}
+	return blocked, nil
+}
+
 // decide applies the three-way rule to one file. B is the base, M main's file
-// and W the worktree's.
-func (s *session) decide(ctx context.Context, p string, B, M, W syncFile, inbound bool, label string, setup *syncSetup, taken map[string]bool, objects map[string][]byte) (syncEntry, error) {
+// and W the worktree's; S is the seed's version of a file the seed kept.
+func (s *session) decide(ctx context.Context, p string, B, M, W, S syncFile, inbound bool, label string, setup *syncSetup, taken map[string]bool, objects map[string][]byte) (syncEntry, error) {
 	entry := syncEntry{Path: p}
 	eq := func(a, b syncFile) bool { return a.exists == b.exists && a.digest == b.digest }
 	keep := func(f syncFile) string {
@@ -611,7 +813,13 @@ func (s *session) decide(ctx context.Context, p string, B, M, W syncFile, inboun
 				entry.Copy = name
 				break
 			}
-			for _, side := range []string{"main", "worktree"} {
+			// With --outbound-only nothing here is rewritten: the copy goes
+			// to main, and this worktree gets it at its next full sync.
+			sides := []string{"main"}
+			if inbound {
+				sides = append(sides, "worktree")
+			}
+			for _, side := range sides {
 				entry.Writes = append(entry.Writes, syncWrite{Side: side, Path: entry.Copy, After: keep(W), Mode: uint32(W.mode)})
 			}
 		}
@@ -642,6 +850,30 @@ func (s *session) decide(ctx context.Context, p string, B, M, W syncFile, inboun
 		toMain(W, mode(W, M))
 		entry.BaseIfSkipped = entry.Base
 		return entry, nil
+	case !B.exists && M.exists && W.exists && bytes.IndexByte(M.data, 0) < 0 && bytes.IndexByte(W.data, 0) < 0:
+		// Both checkouts have the file and there is no common version (a file
+		// the seed kept, or one both added): a side is carried only when it
+		// just adds lines to the other, and a kept file merges against the
+		// seed's version only when both sides just add lines to it. Anything
+		// else could drop lines, so it is a conflict.
+		switch {
+		case textmerge.PureInserts(M.data, W.data):
+			entry.Action, entry.Base = "outbound", keep(W)
+			toMain(W, mode(W, M))
+			entry.BaseIfSkipped = entry.Base
+			return entry, nil
+		case textmerge.PureInserts(W.data, M.data):
+			if !inbound {
+				return entry, nil
+			}
+			entry.Action, entry.Base, entry.BaseIfSkipped = "inbound", keep(M), ""
+			toWorktree(M, mode(M, W))
+			return entry, nil
+		case S.exists && bytes.IndexByte(S.data, 0) < 0 && textmerge.PureInserts(S.data, W.data) && textmerge.PureInserts(S.data, M.data):
+			B = S // merged below
+		default:
+			return entry, conflict()
+		}
 	case !B.exists || !M.exists || !W.exists:
 		return entry, conflict()
 	}
@@ -681,7 +913,7 @@ func summarize(result *SyncResult, entries []syncEntry, planned bool) {
 		switch e.Action {
 		case "outbound":
 			result.Outbound = append(result.Outbound, e.Path)
-		case "inbound":
+		case "inbound", "copy":
 			if e.Result == "worktree-skipped" {
 				result.Skipped = append(result.Skipped, e.Path)
 				continue
@@ -901,16 +1133,8 @@ func (s *session) rollbackSync(ctx context.Context, j *syncJournal, setup *syncS
 	if err := point(ctx, f, "rollback-intent"); err != nil {
 		return err
 	}
-	for _, u := range undos {
-		if u.w.After != "" {
-			if _, err := s.readObject(u.w.After); err != nil {
-				return err
-			}
-		}
-		if err := s.put(u.d, u.w); err != nil {
-			return err
-		}
-	}
+	// The old state goes back before any file does, so the bases never
+	// describe files the rollback already restored.
 	now, err := readImage(s.meta, syncStatePath(j.WorkspaceID))
 	if err != nil {
 		return err
@@ -922,6 +1146,16 @@ func (s *session) rollbackSync(ctx context.Context, j *syncJournal, setup *syncS
 			err = s.meta.Remove(syncStatePath(j.WorkspaceID))
 		}
 		if err != nil {
+			return err
+		}
+	}
+	for _, u := range undos {
+		if u.w.After != "" {
+			if _, err := s.readObject(u.w.After); err != nil {
+				return err
+			}
+		}
+		if err := s.put(u.d, u.w); err != nil {
 			return err
 		}
 	}
@@ -1007,6 +1241,11 @@ func validateSyncJournal(j syncJournal, repo, id string) error {
 			return err
 		}
 	}
+	for p, d := range j.Planned {
+		if storage.ValidateSelectionPath(p) != nil || !validDigest(d) {
+			return errors.New("invalid sync journal planned base")
+		}
+	}
 	optional := func(d string) bool { return d == "" || validDigest(d) }
 	last := ""
 	for _, e := range j.Entries {
@@ -1016,6 +1255,10 @@ func validateSyncJournal(j syncJournal, repo, id string) error {
 		last = e.Path
 		switch e.Action {
 		case "rebase", "inbound", "outbound", "merge", "conflict":
+		case "copy":
+			if e.Copy != "" || e.Base != "" || !conflictCopy.MatchString(e.Path) || len(e.Writes) != 1 || e.Writes[0].Side != "worktree" || e.Writes[0].Before != "" || e.Writes[0].After == "" {
+				return errors.New("invalid sync copy entry")
+			}
 		default:
 			return errors.New("invalid sync entry action")
 		}
@@ -1108,28 +1351,12 @@ func recoverSync(ctx context.Context, r *gitexec.Runner, cwd, id string, rollbac
 	if rollback {
 		err = s.rollbackSync(ctx, &j, setup, f)
 	} else {
-		finalState := func(entries []syncEntry) syncState {
+		planned := j.Planned
+		if planned == nil { // a journal written before plannedBases existed
 			before, _ := decodeSyncState(j.StateBefore)
-			out := syncState{SchemaVersion: 1, Bases: map[string]string{}}
-			for p, d := range before.Bases {
-				out.Bases[p] = d
-			}
-			for _, e := range entries {
-				b := e.Base
-				switch e.Result {
-				case "skipped":
-					continue
-				case "worktree-skipped":
-					b = e.BaseIfSkipped
-				}
-				if b == "" {
-					delete(out.Bases, e.Path)
-				} else {
-					out.Bases[e.Path] = b
-				}
-			}
-			return out
+			planned = before.Bases
 		}
+		finalState := func(entries []syncEntry) syncState { return finalBases(planned, entries) }
 		err = s.applySync(ctx, &j, setup, f, finalState)
 	}
 	if err != nil {
@@ -1163,7 +1390,10 @@ type SyncInfo struct {
 	WorkspaceID, Root, MainRoot string
 	Stateless                   bool
 	SeedSource, SeedSnapshot    string
-	Mirrored, MainOnly          []roles.Entry
+	// SeedCreated holds the files the seed wrote; the seed snapshot is the
+	// base only for those and for files it found identical.
+	SeedCreated        map[string]bool
+	Mirrored, MainOnly []roles.Entry
 }
 
 // ReadSyncInfo checks that cwd's worktree can sync and returns its SyncInfo,
@@ -1188,19 +1418,19 @@ func ReadSyncInfo(ctx context.Context, r *gitexec.Runner, cwd string) (SyncInfo,
 		return info, err
 	}
 	info.Stateless = !im.Exists
-	info.SeedSource, info.SeedSnapshot, err = s.seededFrom()
+	info.SeedSource, info.SeedSnapshot, info.SeedCreated, err = s.seededFrom()
 	return info, err
 }
 
 // seededFrom returns the source workspace and snapshot of the committed seed
-// that initialized this workspace, if any.
-func (s *session) seededFrom() (string, string, error) {
+// that initialized this workspace, if any, and the files it created.
+func (s *session) seededFrom() (string, string, map[string]bool, error) {
 	entries, err := s.meta.ReadDir("transactions/completed")
 	if os.IsNotExist(err) {
-		return "", "", nil
+		return "", "", nil, nil
 	}
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	for _, entry := range entries {
 		name := entry.Name()
@@ -1212,10 +1442,14 @@ func (s *session) seededFrom() (string, string, error) {
 			continue
 		}
 		if j.WorkspaceID == s.w.WorkspaceID && j.Outcome == "committed" {
-			return j.Source, j.Snapshot, nil
+			created := map[string]bool{}
+			for _, file := range j.Files {
+				created[file.Path] = true
+			}
+			return j.Source, j.Snapshot, created, nil
 		}
 	}
-	return "", "", nil
+	return "", "", nil, nil
 }
 
 // ListRoleFiles lists the regular files under e in the folder root, without
@@ -1227,7 +1461,7 @@ func ListRoleFiles(ctx context.Context, root string, e roles.Entry) ([]string, e
 	}
 	defer d.Close()
 	found := map[string]bool{}
-	if err = listRole(ctx, d, e, func(string) bool { return true }, found); err != nil {
+	if err = listRole(ctx, d, e, func(string) bool { return true }, found, nil, nil); err != nil {
 		return nil, err
 	}
 	out := make([]string, 0, len(found))
