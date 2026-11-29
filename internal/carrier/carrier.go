@@ -98,17 +98,30 @@ var ErrWorktreeGone = errors.New("the worktree was removed")
 // carrier. It refuses a checkout without an initialized workspace and a
 // workspace another carrier holds.
 func Open(ctx context.Context, r *gitexec.Runner, cwd, mode, writer string, interval time.Duration) (*Carrier, error) {
+	w, err := Find(ctx, r, cwd)
+	if err != nil {
+		return nil, err
+	}
+	return OpenWorkspace(ctx, r, w, mode, writer, interval)
+}
+
+// Find returns the initialized workspace that holds cwd.
+func Find(ctx context.Context, r *gitexec.Runner, cwd string) (workspace.Context, error) {
+	var w workspace.Context
+	err := configtx.ReadSelection(ctx, r, cwd, func(found workspace.Context, _ selection.State, _ []string, _ func() error) error {
+		w = found
+		return nil
+	})
+	return w, err
+}
+
+// OpenWorkspace takes the carrier lock of a workspace Find returned and
+// returns its carrier.
+func OpenWorkspace(ctx context.Context, r *gitexec.Runner, w workspace.Context, mode, writer string, interval time.Duration) (*Carrier, error) {
 	if writer == "" {
 		writer = DefaultWriter
 	}
 	if err := history.ValidateWriter(writer); err != nil {
-		return nil, err
-	}
-	var w workspace.Context
-	if err := configtx.ReadSelection(ctx, r, cwd, func(found workspace.Context, _ selection.State, _ []string, _ func() error) error {
-		w = found
-		return nil
-	}); err != nil {
 		return nil, err
 	}
 	common, err := storage.OpenDir(w.Common)
@@ -120,7 +133,7 @@ func Open(ctx context.Context, r *gitexec.Runner, cwd, mode, writer string, inte
 	defer cancel()
 	lock, err := common.Lock(wait, filepath.Join("gitlocal", "locks", "carrier-"+w.WorkspaceID+".lock"), false)
 	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-		return nil, fmt.Errorf("%w: another carrier (git local run, or the git local service) is carrying %s; stop it first", storage.ErrConflict, w.Root)
+		return nil, fmt.Errorf("%w: another carrier (git local run, or git local run --attach) is carrying %s; stop it first", storage.ErrConflict, w.Root)
 	}
 	if err != nil {
 		return nil, err
@@ -144,15 +157,17 @@ func (c *Carrier) Linked() bool { return c.linked }
 // Step syncs a linked worktree with the main checkout, inbound too when
 // inbound is set (otherwise it never rewrites a file in the worktree), then
 // snapshots the checkout's selection. It records what it did in the report
-// and returns whether anything changed in the worktree, and its first error.
+// and returns whether it carried anything or the snapshot changed, and its
+// first error. A path the sync holds on every pass (a symbolic link, a case
+// clash, a file too large) and a conflict already reported carry nothing.
 func (c *Carrier) Step(ctx context.Context, inbound bool) (bool, error) {
 	var first error
 	changed := false
 	if c.linked {
 		result, err := contextsync.Run(ctx, c.r, c.Report.Root, contextsync.Options{Inbound: inbound, Snapshot: true, Writer: c.Report.Writer})
 		c.Report.Syncs++
-		c.record(result)
-		changed = len(result.Outbound)+len(result.Merged)+len(result.Conflicts)+len(result.Skipped) > 0
+		conflicts := c.record(result)
+		changed = len(result.Outbound)+len(result.Merged)+len(result.Skipped)+conflicts > 0
 		if err != nil {
 			first = err
 			c.note(&c.Report.Errors, "sync: "+err.Error())
@@ -196,9 +211,11 @@ func (c *Carrier) Tick(ctx context.Context) error {
 	return err
 }
 
-// Close takes the last step, both ways, unless the worktree is gone; then it
-// saves the report under the workspace's runs folder and releases the lock.
-// It returns the last step's error.
+// Close takes the last step unless the worktree is gone; then it saves the
+// report under the workspace's runs folder and releases the lock. In run mode
+// the command has exited, so the last step syncs both ways. In attach mode
+// the session may still be live, so it syncs inbound only when the worktree
+// has been idle for two steps, as Tick does. It returns the last step's error.
 func (c *Carrier) Close(ctx context.Context, exitCode *int) error {
 	defer c.meta.Close()
 	defer c.lock.Close()
@@ -206,7 +223,7 @@ func (c *Carrier) Close(ctx context.Context, exitCode *int) error {
 	if _, statErr := os.Stat(c.Report.Root); os.IsNotExist(statErr) {
 		c.Report.WorktreeGone = true
 	} else {
-		_, err = c.Step(ctx, true)
+		_, err = c.Step(ctx, c.Report.Mode != ModeAttach || c.idle >= 2)
 	}
 	c.Report.ExitCode = exitCode
 	c.Report.EndedAt = time.Now().UTC().Format(time.RFC3339)
@@ -246,8 +263,10 @@ func (c *Carrier) save() error {
 }
 
 // record adds a sync's result to the report: each path once per list, each
-// conflict once, the latest list of main-only writes.
-func (c *Carrier) record(result contextsync.Result) {
+// conflict once, the latest list of main-only writes. It returns how many
+// conflicts it hadn't seen before, not counting paths the sync can't carry.
+func (c *Carrier) record(result contextsync.Result) int {
+	fresh := 0
 	if result.MainRoot != "" {
 		c.Report.MainRoot = result.MainRoot
 	}
@@ -267,6 +286,9 @@ func (c *Carrier) record(result contextsync.Result) {
 		if key := "conflict\x00" + conflict.Path + "\x00" + conflict.Copy + "\x00" + conflict.Reason; !c.seen[key] {
 			c.seen[key] = true
 			c.Report.Conflicts = append(c.Report.Conflicts, conflict)
+			if conflict.Reason == "" {
+				fresh++
+			}
 		}
 	}
 	if result.MainOnlyWrites != nil {
@@ -280,6 +302,7 @@ func (c *Carrier) record(result contextsync.Result) {
 	for _, warning := range result.Warnings {
 		c.note(&c.Report.Warnings, warning)
 	}
+	return fresh
 }
 
 // note appends message to list once.

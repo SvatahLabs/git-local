@@ -241,20 +241,27 @@ needs a mode that may write its worktree; for Codex that is
 4.8 `git local run --attach [<checkout>...]` carries sessions it didn't
 start, such as a desktop app's worktree sessions. Start it from your own
 shell or a terminal you keep open; it carries each named checkout (default:
-the current one) until you stop it. In each linked worktree it:
+the current one) until you stop it. The session it attaches to may be
+editing a file at any moment, so it writes into the worktree only once the
+worktree has been quiet. In each linked worktree it:
 
-1. syncs both ways when it starts;
+1. syncs outbound only and snapshots when it starts;
 2. every interval syncs outbound only and snapshots, as `run` does;
 3. after two intervals in a row that carried nothing, also syncs inbound,
-   so main's later notes reach a session that has gone quiet;
+   so main's later notes reach a session that has gone quiet (a path the
+   sync can't carry, such as a symbolic link, doesn't count as activity);
 4. when a worktree is removed, stops carrying it and keeps its report
    (`worktreeRemoved`), and exits by itself when no checkout is left;
-5. on Ctrl-C, SIGTERM or SIGHUP, syncs both ways and snapshots once more,
-   then prints and saves one report per checkout. A second signal ends it at
-   once.
+5. on Ctrl-C, SIGTERM or SIGHUP, syncs and snapshots once more (inbound too
+   only when the worktree has been quiet for two intervals), then prints and
+   saves one report per checkout. A second signal ends it at once.
 
-An attached carrier holds the same per-workspace lock as `run`, so a
-workspace is carried by one of them at a time. A user service that keeps
+A checkout named twice is carried once. A checkout that can't be attached
+(another carrier holds it, it has no git-local workspace, or its first sync
+fails) is skipped with a warning, and the others are carried; when none can
+be, `--attach` exits with the first one's error. An attached carrier holds
+the same per-workspace lock as `run`, so a workspace is carried by one of
+them at a time. A user service that keeps
 `--attach` running across logins isn't part of this release.
 
 ### Command

@@ -35,9 +35,11 @@ rebuilt distributable always gets a new patch version.
   `runs/` folder. One carrier per workspace.
 - `git local run --attach [<checkout>...]`: a carrier for sessions it didn't
   start, such as a desktop app's worktree sessions. It carries the named
-  checkouts until stopped, syncs inbound as well after two quiet intervals,
-  stops carrying a worktree that is removed, and takes a last full sync on a
-  stop signal. A user service (launchd, systemd) to keep it running isn't
+  checkouts until stopped, outbound only at start, every interval and at
+  the stop, and inbound as well only after two quiet intervals, so it never
+  writes under a live session. It stops carrying a worktree that is removed,
+  carries a checkout named twice once, and skips one it can't attach with a
+  warning. A user service (launchd, systemd) to keep it running isn't
   included yet.
 - Front matter for handovers and learning pages (`topic`, `branch`,
   `worktree`, `status`, `kind`, `updated`; `area`, `updated`), with

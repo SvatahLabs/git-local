@@ -101,26 +101,50 @@ func attachCarriers(c *cobra.Command, r *gitexec.Runner, cwd string, args []stri
 	if len(args) == 0 {
 		args = []string{cwd}
 	}
+	// Each checkout is attached on its own: one named twice is carried once,
+	// and one that can't be attached (busy, not initialized, its first sync
+	// failed) is skipped with a warning while the others are carried. The
+	// session is live, so the first step syncs outbound only.
 	var live []*carrier.Carrier
+	var firstErr error
+	var notAttached []string
+	attached := map[string]bool{}
 	for _, arg := range args {
 		path := arg
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(cwd, path)
 		}
-		session, err := carrier.Open(ctx, r, path, carrier.ModeAttach, writer, interval)
+		w, err := carrier.Find(ctx, r, path)
+		if err == nil && attached[w.WorkspaceID] {
+			continue
+		}
+		var session *carrier.Carrier
+		if err == nil {
+			session, err = carrier.OpenWorkspace(ctx, r, w, carrier.ModeAttach, writer, interval)
+		}
 		if err == nil && session.Linked() {
-			if _, err = session.Step(steps, true); err != nil {
+			if _, err = session.Step(steps, false); err != nil {
 				session.Abort()
 				err = fmt.Errorf("the first sync failed: %w", err)
 			}
 		}
 		if err != nil {
-			for _, opened := range live {
-				opened.Abort()
+			if firstErr == nil {
+				firstErr = fmt.Errorf("attach %s: %w", arg, err)
 			}
-			return fmt.Errorf("attach %s: %w", arg, err)
+			warning := fmt.Sprintf("not attached to %s: %v", path, err)
+			notAttached = append(notAttached, warning)
+			if !jsonEnabled(c) {
+				fmt.Fprintln(c.ErrOrStderr(), "warning:", warning)
+			}
+			continue
 		}
+		attached[w.WorkspaceID] = true
 		live = append(live, session)
+	}
+	if len(live) == 0 {
+		setJSON(c, map[string]any{"reports": []carrier.Report{}}, notAttached...)
+		return firstErr
 	}
 	var reports []carrier.Report
 	var finalErr error
@@ -152,7 +176,7 @@ func attachCarriers(c *cobra.Command, r *gitexec.Runner, cwd string, args []stri
 		}
 		reports = append(reports, session.Report)
 	}
-	if !setJSON(c, map[string]any{"reports": reports}) {
+	if !setJSON(c, map[string]any{"reports": reports}, notAttached...) {
 		printCarrierReports(c.ErrOrStderr(), reports)
 	}
 	if loopErr != nil && !errors.Is(loopErr, stop) {
