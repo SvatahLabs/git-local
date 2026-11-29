@@ -122,7 +122,8 @@ git local deinit                     # removes setup, keeps the private history
 - Experimental: give shared note folders a role with `git local role set`
   and carry them between a linked worktree and the main checkout with
   `git local sync`, or for a whole session with
-  `git local run -- <agent command>`, started from your own shell. See
+  `git local run -- <agent command>`, started from your own shell (or
+  `git local run --attach` for sessions an app starts). See
   [agent context](docs/agent-context.md).
 
 ## Documentation

@@ -236,10 +236,33 @@ carrier) on the same workspace is refused with exit 3.
 needs a mode that may write its worktree; for Codex that is
 `-s workspace-write`. The carrier does the writes outside the worktree.
 
+4.8 `git local run --attach [<checkout>...]` carries sessions it didn't
+start, such as a desktop app's worktree sessions. Start it from your own
+shell or a terminal you keep open; it carries each named checkout (default:
+the current one) until you stop it. In each linked worktree it:
+
+1. syncs both ways when it starts;
+2. every interval syncs outbound only and snapshots, as `run` does;
+3. after two intervals in a row that carried nothing, also syncs inbound,
+   so main's later notes reach a session that has gone quiet;
+4. when a worktree is removed, stops carrying it and keeps its report
+   (`worktreeRemoved`), and exits by itself when no checkout is left;
+5. on Ctrl-C, SIGTERM or SIGHUP, syncs both ways and snapshots once more,
+   then prints and saves one report per checkout. A second signal ends it at
+   once.
+
+An attached carrier holds the same per-workspace lock as `run`, so a
+workspace is carried by one of them at a time. A user service that keeps
+`--attach` running across logins isn't part of this release.
+
 ### Command
 
 ```bash
 git local run --writer codex-wt1 -- codex -s workspace-write
+```
+
+```bash
+git local run --attach --writer app-sessions ../wt-1 ../wt-2
 ```
 
 ```bash
@@ -254,4 +277,5 @@ example, a Claude Code `SessionStart` hook and a `Stop` hook can each run
 `git local sync --outbound-only`. A Codex or Gemini CLI session started from
 a shell is wrapped by `git local run` (section 4), for example
 `git local run -- codex -s workspace-write`. Sessions that no shell starts
-need the tool's own hooks to call the same commands.
+need the tool's own hooks to call the same commands, or an attached carrier
+(section 4.8) started from a shell.

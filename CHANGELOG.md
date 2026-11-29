@@ -33,6 +33,12 @@ rebuilt distributable always gets a new patch version.
   Signals that would end it go to the command; it exits with the command's
   status, prints a report and saves it as JSON under the workspace's
   `runs/` folder. One carrier per workspace.
+- `git local run --attach [<checkout>...]`: a carrier for sessions it didn't
+  start, such as a desktop app's worktree sessions. It carries the named
+  checkouts until stopped, syncs inbound as well after two quiet intervals,
+  stops carrying a worktree that is removed, and takes a last full sync on a
+  stop signal. A user service (launchd, systemd) to keep it running isn't
+  included yet.
 - `init --from main` into a linked worktree no longer refuses existing
   destination files under mirrored paths: identical files count as seeded
   (and keep the seed snapshot as their base), and a sync merges a different

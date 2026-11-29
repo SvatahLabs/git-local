@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/signal"
 	"path/filepath"
 	"time"
 
@@ -88,7 +89,14 @@ func runCarrier(c *cobra.Command, r *gitexec.Runner, cwd string, args []string, 
 }
 
 func attachCarriers(c *cobra.Command, r *gitexec.Runner, cwd string, args []string, writer string, interval time.Duration) error {
-	ctx := c.Context()
+	// An attached carrier runs until stopped: the first stop signal ends the
+	// loop and the last step still runs; a second one ends the process.
+	ctx, stopSignals := signal.NotifyContext(c.Context(), carrier.StopSignals()...)
+	defer stopSignals()
+	go func() {
+		<-ctx.Done()
+		stopSignals()
+	}()
 	steps := context.WithoutCancel(ctx)
 	if len(args) == 0 {
 		args = []string{cwd}

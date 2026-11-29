@@ -11,6 +11,10 @@ import (
 	"github.com/SvatahLabs/git-local/internal/automatic"
 )
 
+// StopSignals are the signals that stop an attached carrier, and that Run
+// passes to its command.
+func StopSignals() []os.Signal { return append([]os.Signal{}, forwardedSignals...) }
+
 // Abort releases the carrier without a last step or a report, for a carrier
 // whose first step failed.
 func (c *Carrier) Abort() {
