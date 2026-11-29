@@ -161,7 +161,7 @@ func New(out, errOut io.Writer) *cobra.Command {
 				if err == nil && merged != nil {
 					report := *merged
 					report.Warnings = nil // printed above
-					err = reportSync(c, report, nil)
+					err = reportSync(c, report, true, nil)
 				}
 				return err
 			}
@@ -980,7 +980,7 @@ func New(out, errOut io.Writer) *cobra.Command {
 			abandonHint := "if it can't be reconnected, git local recover " + args[0] + " --abandon gives the transaction up (see git local doctor)"
 			if kind == "sync" {
 				result, err := contextsync.Recover(c.Context(), r, cwd, args[0], rollback)
-				return reportSync(c, result, err)
+				return reportSync(c, result, true, err)
 			}
 			if kind == "seed" {
 				result, err := seed.Recover(c.Context(), r, cwd, args[0], rollback)

@@ -122,6 +122,13 @@ func TestSyncCommands(t *testing.T) {
 	if out = successful(t, repo.Root, "log", "--writer", "agent-a", "--json"); !strings.Contains(out, "sync: .handovers") {
 		t.Fatal(out)
 	}
+	// GL-154 fix pass 2 #5: after an --outbound-only conflict the copy is in
+	// the main checkout only, and the output says so.
+	writeFixture(t, repo.Root, ".handovers/page.md", "P\n")
+	writeFixture(t, linked, ".handovers/page.md", "Q\n")
+	if out = successful(t, linked, "sync", "--outbound-only"); !strings.Contains(out, "this worktree's is in the main checkout as .handovers/page.md.conflict-wt-a-2") {
+		t.Fatal(out)
+	}
 	if code, _, diagnostic := callCLI(t, repo.Root, "sync"); code == 0 || !strings.Contains(diagnostic, "linked worktree") {
 		t.Fatal(code, diagnostic)
 	}

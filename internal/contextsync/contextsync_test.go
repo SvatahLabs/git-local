@@ -244,6 +244,65 @@ func TestSeedKeptStaleCopyNeverOverwritesMain(t *testing.T) {
 	expect(t, repo.Root, synced.Conflicts[0].Copy, "rewritten\n")
 }
 
+// GL-154 fix pass 2 #1: main's edit to a kept file since the seed is merged,
+// not undone because the worktree's copy happens to add lines to main's.
+func TestSeedKeptFileKeepsMainsEditSinceTheSeed(t *testing.T) {
+	repo, g := mainRepo(t)
+	linked := worktree(t, repo, "wt-a")
+	put(t, linked, ".handovers/page.md", "one\ntwo\nthree\nfour\n")
+	put(t, repo.Root, ".handovers/page.md", "one\nthree\n")
+	result, err := seed.Run(ctx, g, linked, "main", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(result.Kept, []string{".handovers/page.md"}) {
+		t.Fatal(result)
+	}
+	synced, err := Run(ctx, g, linked, Options{Inbound: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(synced.Merged, []string{".handovers/page.md"}) || len(synced.Conflicts) != 0 {
+		t.Fatal(synced.SyncResult)
+	}
+	expect(t, repo.Root, ".handovers/page.md", "one\nthree\nfour\n")
+	expect(t, linked, ".handovers/page.md", "one\nthree\nfour\n")
+}
+
+// GL-154 fix pass 2 #2: a file the seed found identical has the seed version
+// as its base even when the worktree deletes or edits it before the first
+// sync, so the change is carried rather than undone.
+func TestSeedIdenticalFileChangedInTheWorktreeIsCarried(t *testing.T) {
+	repo, g := mainRepo(t)
+	linked := worktree(t, repo, "wt-a")
+	put(t, linked, ".handovers/page.md", "one\ntwo\nthree\n")
+	put(t, linked, ".handovers/same.md", "same\n")
+	result, err := seed.Run(ctx, g, linked, "main", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(result.Identical, []string{".handovers/page.md", ".handovers/same.md"}) {
+		t.Fatal(result)
+	}
+	if err = os.Remove(filepath.Join(linked, ".handovers/same.md")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, linked, ".handovers/page.md", "one\nthree\n")
+	synced, err := Run(ctx, g, linked, Options{Inbound: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(synced.Outbound, []string{".handovers/page.md", ".handovers/same.md"}) || len(synced.Inbound)+len(synced.Conflicts) != 0 {
+		t.Fatal(synced.SyncResult)
+	}
+	expect(t, repo.Root, ".handovers/same.md", "")
+	expect(t, repo.Root, ".handovers/page.md", "one\nthree\n")
+	if synced, err = Run(ctx, g, linked, Options{Inbound: true}); err != nil || synced.TransactionID != "" {
+		t.Fatal(synced.SyncResult, err)
+	}
+	expect(t, linked, ".handovers/same.md", "")
+}
+
 // GL-154 fix pass (F9): a failed sync still reports empty lists, never null.
 func TestRunListsAreEmptyOnError(t *testing.T) {
 	repo, g := mainRepo(t)

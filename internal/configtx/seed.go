@@ -69,11 +69,17 @@ type seedJournal struct {
 	// empty on disk. A journal that fits keeps its files inline, as earlier
 	// releases wrote and read them.
 	FilesDigest string `json:"filesDigest,omitempty"`
+	// Identical lists the files under mirrored roles the destination already
+	// had, identical to the source's: the first sync takes the seed snapshot
+	// as their base, as for the files the seed wrote. It moves beside the
+	// journal with Files.
+	Identical []string `json:"identical,omitempty"`
 }
 
 // seedFileList is the content of a seed's file list kept beside its journal.
 type seedFileList struct {
-	Files []SeedFile `json:"files"`
+	Files     []SeedFile `json:"files"`
+	Identical []string   `json:"identical,omitempty"`
 }
 
 const seedFilesDir = "seed-files"
@@ -93,7 +99,7 @@ func seedFilesPath(id string) string { return "transactions/" + seedFilesDir + "
 // beside the journal (FilesDigest) is never written again.
 func encodeSeed(j seedJournal) ([]byte, []byte, error) {
 	if j.FilesDigest != "" {
-		j.Files = []SeedFile{}
+		j.Files, j.Identical = []SeedFile{}, nil
 		b, err := encode(j)
 		return b, nil, err
 	}
@@ -106,7 +112,7 @@ func encodeSeed(j seedJournal) ([]byte, []byte, error) {
 
 // encodeSeedBeside is encodeSeed for a file list kept beside the journal.
 func encodeSeedBeside(j seedJournal) ([]byte, []byte, error) {
-	files, err := json.MarshalIndent(seedFileList{j.Files}, "", "  ")
+	files, err := json.MarshalIndent(seedFileList{j.Files, j.Identical}, "", "  ")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -115,7 +121,7 @@ func encodeSeedBeside(j seedJournal) ([]byte, []byte, error) {
 		return nil, nil, fmt.Errorf("seeding %d files exceeds the %d MiB limit of a seed's file list; seed a subset with git local init --from <source> --paths <path>...", len(j.Files), seedFilesLimit>>20)
 	}
 	j.FilesDigest = digestOf(files)
-	j.Files = []SeedFile{}
+	j.Files, j.Identical = []SeedFile{}, nil
 	// The journal's later writes have no smaller form to fall back to.
 	b, err := encodeNew(j)
 	if errors.Is(err, errJournalLimit) {
@@ -139,7 +145,7 @@ func decodeSeed(data []byte, files func(id string) ([]byte, error)) (seedJournal
 	if j.FilesDigest == "" {
 		return j, nil
 	}
-	if len(j.Files) != 0 || !validSeedDigest(j.FilesDigest) || !storage.ValidUUID(j.ID) {
+	if len(j.Files) != 0 || len(j.Identical) != 0 || !validSeedDigest(j.FilesDigest) || !storage.ValidUUID(j.ID) {
 		return j, errors.New("invalid seed journal")
 	}
 	list, err := files(j.ID)
@@ -153,7 +159,7 @@ func decodeSeed(data []byte, files func(id string) ([]byte, error)) (seedJournal
 	if err := decode(list, &decoded); err != nil {
 		return j, err
 	}
-	j.Files = decoded.Files
+	j.Files, j.Identical = decoded.Files, decoded.Identical
 	return j, nil
 }
 
@@ -402,7 +408,7 @@ func seed(ctx context.Context, r *gitexec.Runner, cwd string, planner SeedPlanne
 	if plan.KeyFingerprint != "" {
 		journalVersion = 2
 	}
-	j := seedJournal{SchemaVersion: journalVersion, Kind: "seed", ID: config.ID, RepositoryID: s.w.RepositoryID, WorkspaceID: s.w.WorkspaceID, Source: plan.SourceWorkspace, Snapshot: plan.SourceSnapshot, KeyFingerprint: plan.KeyFingerprint, Direction: "apply", Config: config, Files: plan.Files, Directories: dirs, Ownership: validated.Ownership.Evidence}
+	j := seedJournal{SchemaVersion: journalVersion, Kind: "seed", ID: config.ID, RepositoryID: s.w.RepositoryID, WorkspaceID: s.w.WorkspaceID, Source: plan.SourceWorkspace, Snapshot: plan.SourceSnapshot, KeyFingerprint: plan.KeyFingerprint, Direction: "apply", Config: config, Files: plan.Files, Directories: dirs, Ownership: validated.Ownership.Evidence, Identical: result.Identical}
 	if err := validateSeed(j, s.w.RepositoryID, s.w.WorkspaceID); err != nil {
 		return result, err
 	}
@@ -477,6 +483,17 @@ func validateSeed(j seedJournal, repo, workspaceID string) error {
 	}
 	if j.SchemaVersion == 2 && encryptedFiles == 0 {
 		return errors.New("encrypted seed journal has no encrypted files")
+	}
+	seeded := map[string]bool{}
+	for _, file := range j.Files {
+		seeded[file.Path] = true
+	}
+	last = ""
+	for _, p := range j.Identical {
+		if p <= last || seeded[p] || storage.ValidateSelectionPath(p) != nil || !state.Selected(p) {
+			return errors.New("invalid seed identical file journal")
+		}
+		last = p
 	}
 	seenStages := map[string]bool{}
 	for _, file := range j.Files {

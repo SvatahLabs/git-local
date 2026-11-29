@@ -20,15 +20,18 @@ rebuilt distributable always gets a new patch version.
   mirrored paths with the main checkout. Both sides' insertions are kept;
   other clashes keep main's version and leave a `<file>.conflict-<workspace>-<n>`
   copy. Deletions and renames are carried; writes to main-only paths are
-  listed, never carried. Symbolic links, a file against a folder, and names
-  that differ only in case on a case-insensitive file system are reported as
-  conflicts and left alone. Each side that changed is snapshotted. An
+  listed, never carried. Files over 16 MiB, symbolic links, a file against a
+  folder, file or folder names that differ only in case when either checkout
+  ignores case, and files named like another label's conflict copy are
+  reported as conflicts and left alone; the rest is carried. Each side that changed is snapshotted. An
   interrupted sync is finished or undone with `git local recover`.
   Conflicts don't change the exit status.
 - `init --from main` into a linked worktree no longer refuses existing
-  destination files under mirrored paths: identical files count as seeded,
-  and a sync carries or merges a different one only when no line of either
-  side would be lost; anything else becomes a conflict copy. Files elsewhere
+  destination files under mirrored paths: identical files count as seeded
+  (and keep the seed snapshot as their base), and a sync merges a different
+  one against the seed snapshot, or carries one side, only when no line of
+  either side would be lost and no edit main made since the seed is undone;
+  anything else becomes a conflict copy. Files elsewhere
   in the selection still refuse.
 
 ## 1.0.0 (2026-10-19)

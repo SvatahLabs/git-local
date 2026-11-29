@@ -118,8 +118,11 @@ func run(ctx context.Context, r *gitexec.Runner, cwd string, opts Options) (Resu
 			}
 			// A file the seed kept (the worktree had its own copy) shares no
 			// history with main's: its seed version is no base (configtx
-			// decide).
-			if !info.SeedCreated[p] {
+			// decide). A file it wrote or found identical has that base even
+			// when the worktree changed or deleted it since. A seed journal
+			// from before identical files were recorded leaves only a file
+			// still equal to its seed version to count as one.
+			if !info.SeedCreated[p] && !info.SeedIdentical[p] {
 				same, e := sameFile(wt, p, data)
 				if e != nil {
 					return result, e

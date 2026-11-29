@@ -109,7 +109,9 @@ writes it only in the main checkout, and the next full sync brings it into
 the worktree. `<workspace>` is the worktree folder's name with every
 character other than letters, digits, `_` and `-` replaced by `-` (the first
 eight characters of the workspace ID when that leaves nothing or more than
-64 characters). Resolve a conflict by editing the file and deleting the copy
+64 characters). When another linked worktree's folder has the same name,
+`-` and the first eight characters of the workspace ID are added, so neither
+worktree receives the other's copies. Resolve a conflict by editing the file and deleting the copy
 in both checkouts: copies are never carried, so deleting one is not carried
 either, and a full sync brings back a copy main still has. A merge whose
 result would exceed 16 MiB is a conflict.
@@ -120,14 +122,18 @@ main keeps its deletion and the worktree's version goes to a conflict copy;
 when the worktree deletes a file main changed, main keeps its version and a
 full sync brings it back into the worktree. A rename is a delete plus an
 add. Nested folders are carried. A binary file (one holding a NUL byte) is
-carried when one side alone changed it; otherwise it is a conflict. Sync
-refuses a file over 16 MiB. A path it can't carry is reported as a conflict
-with a reason, and nothing is written for it until it is fixed: a symbolic
-link or special file (or one in place of a folder), a file in one checkout
-where the other has a folder, and, on a case-insensitive file system, file
-names that differ only in case (rename the file the same way in both
-checkouts). Only the copies sync names `<file>.conflict-<workspace>-<n>`
-are skipped; any other file is carried.
+carried when one side alone changed it; otherwise it is a conflict. A path
+it can't carry is reported as a conflict with a reason, and nothing is
+written for it until it is fixed; the other files are still carried: a file
+over 16 MiB, a symbolic link or special file (or one in place of a folder),
+including for the files under such a folder, a file in one checkout where
+the other has a folder, and, when either checkout's file system ignores case
+(or `core.ignorecase` is set), file or folder names that differ only in case
+(rename it the same way in both checkouts). Only files named
+`<file>.conflict-<workspace>-<n>` are skipped; any other file is carried.
+One whose `<workspace>` matches no linked worktree's label is reported as a
+conflict too, since it is likely a file of your own (or an old copy):
+rename or delete it.
 
 3.5 A write into the worktree is compare-and-swap: when the worktree file
 changed after the sync read it, that file is skipped and reported, and the
@@ -150,10 +156,13 @@ snapshot.
 3.9 `git local init --from main` into a worktree that already has files
 under a mirrored path keeps them: a file equal to main's counts as seeded,
 and a different file is handled by a sync that seeding runs. The worktree's
-copy shares no history with main's, so the seed snapshot is no common base
-for it: a side is carried only when it just adds lines to the other, the two
-are merged against the seed snapshot only when both just add lines to it,
-and anything else is a conflict copy. Files elsewhere in the selection, and
+copy shares no history with main's. The seed snapshot holds main's version
+at seed time, so when the worktree's copy just adds lines to it, the copy is
+merged against it and main's edits since the seed are kept. Otherwise main's
+file is taken when it just adds lines to the worktree's, and anything else
+is a conflict copy. A file the seed wrote or found identical has the seed
+snapshot as its base, so a change or deletion made in the worktree before
+the first sync is carried. Files elsewhere in the selection, and
 existing files in any destination other than a linked worktree of a
 repository whose main checkout is initialized, still refuse.
 

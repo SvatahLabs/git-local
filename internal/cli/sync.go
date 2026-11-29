@@ -17,7 +17,7 @@ func syncCommand() *cobra.Command {
 		RunE: func(c *cobra.Command, _ []string) error {
 			return inspectCommand(c, func(r *gitexec.Runner, cwd string) error {
 				result, err := contextsync.Run(c.Context(), r, cwd, contextsync.Options{Inbound: !outboundOnly, DryRun: dryRun, Snapshot: !noSnapshot, Writer: writer})
-				return reportSync(c, result, err)
+				return reportSync(c, result, !outboundOnly, err)
 			})
 		},
 	}
@@ -28,7 +28,7 @@ func syncCommand() *cobra.Command {
 	return command
 }
 
-func reportSync(c *cobra.Command, result contextsync.Result, err error) error {
+func reportSync(c *cobra.Command, result contextsync.Result, inbound bool, err error) error {
 	if setJSON(c, result, result.Warnings...) {
 		return err
 	}
@@ -55,6 +55,9 @@ func reportSync(c *cobra.Command, result contextsync.Result, err error) error {
 			fmt.Fprintf(out, "conflict: %s (not carried: %s)\n", conflict.Path, conflict.Reason)
 		case conflict.Copy == "":
 			fmt.Fprintf(out, "conflict: %s (main kept its version; this worktree deleted the file)\n", conflict.Path)
+		case !inbound:
+			// --outbound-only writes the copy in main only (configtx decide).
+			fmt.Fprintf(out, "conflict: %s (main kept its version; this worktree's is in the main checkout as %s, and the next full sync brings it here)\n", conflict.Path, conflict.Copy)
 		default:
 			fmt.Fprintf(out, "conflict: %s (main kept its version; this worktree's is %s)\n", conflict.Path, conflict.Copy)
 		}
