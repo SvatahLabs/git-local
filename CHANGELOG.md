@@ -26,6 +26,13 @@ rebuilt distributable always gets a new patch version.
   reported as conflicts and left alone; the rest is carried. Each side that changed is snapshotted. An
   interrupted sync is finished or undone with `git local recover`.
   Conflicts don't change the exit status.
+- `git local run -- <command>`: a carrier started from the user's shell. In a
+  linked worktree it syncs both ways before the command starts, outbound
+  only and with a snapshot every `--interval` (default 30s) while it runs,
+  and both ways after it exits; in the main checkout it only snapshots.
+  Signals that would end it go to the command; it exits with the command's
+  status, prints a report and saves it as JSON under the workspace's
+  `runs/` folder. One carrier per workspace.
 - `init --from main` into a linked worktree no longer refuses existing
   destination files under mirrored paths: identical files count as seeded
   (and keep the seed snapshot as their base), and a sync merges a different

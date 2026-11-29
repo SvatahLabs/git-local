@@ -8,8 +8,12 @@ import (
 )
 
 // GL-132: the package's tests run a second time on the reftable ref backend.
-// A child process for callCLI runs its command once.
+// A child process for callCLI runs its command once; a test agent that git
+// local run starts runs its steps instead of any test.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == agentArg {
+		os.Exit(runAgent(os.Args[2:]))
+	}
 	_, child := os.LookupEnv(childArgs)
 	os.Exit(testutil.MainWithReftable(m, child))
 }

@@ -898,6 +898,7 @@ func New(out, errOut io.Writer) *cobra.Command {
 	root.AddCommand(deinitCommand())
 	root.AddCommand(roleCommand())
 	root.AddCommand(syncCommand())
+	root.AddCommand(runCommand())
 	var resume, rollback, abandon, list, discardRecovery bool
 	recover := &cobra.Command{Use: "recover <transaction-id> --resume|--rollback|--abandon", Short: "Resume, roll back or abandon an interrupted configuration, seed, sync, restore, encryption or initialization transaction",
 		Args: func(_ *cobra.Command, args []string) error {
@@ -1727,8 +1728,11 @@ func Execute(ctx context.Context, args []string, out, errOut io.Writer) int {
 	var usage usageError
 	var repositoryError guardRepositoryError
 	var violation guardViolation
+	var exit commandExit
 	if err != nil {
 		switch {
+		case errors.As(err, &exit):
+			code, kind = exit.code, "command_exit"
 		case errors.As(err, &usage):
 			code, kind = 2, "usage"
 		case errors.Is(err, context.Canceled):
@@ -1746,7 +1750,7 @@ func Execute(ctx context.Context, args []string, out, errOut io.Writer) int {
 			fmt.Fprintf(errOut, "git local: write JSON response: %v\n", writeErr)
 			return 1
 		}
-	} else if err != nil {
+	} else if err != nil && kind != "command_exit" {
 		fmt.Fprintf(errOut, "git local: %v\n", err)
 	}
 	return code

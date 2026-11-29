@@ -53,6 +53,22 @@ func watchTicks(ctx context.Context, r *gitexec.Runner, cwd string, ticks <-chan
 		conflicts = 0
 		return reportSnapshot(result, err, onSnapshot)
 	}
+	return repeat(ctx, ticks, capture)
+}
+
+// Repeat runs step now and then every interval until ctx ends, the loop that
+// Watch runs. A step that fails ends the loop with its error, unless ctx was
+// canceled and the error is that cancellation.
+func Repeat(ctx context.Context, interval time.Duration, step func() error) error {
+	if interval < MinWatchInterval || interval > MaxWatchInterval {
+		return errors.New("watch interval must be between 1s and 24h")
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	return repeat(ctx, ticker.C, step)
+}
+
+func repeat(ctx context.Context, ticks <-chan time.Time, capture func() error) error {
 	if ctx.Err() != nil {
 		return nil
 	}

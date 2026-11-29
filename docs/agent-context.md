@@ -4,8 +4,8 @@ Coding agents that work in linked worktrees keep notes for later sessions:
 handovers, learning pages, ledgers. With git-local those notes are selected
 paths, so mainline Git ignores them and git-local versions them. This page
 describes how a repository shares such notes between its main checkout and
-its linked worktrees: roles say which paths are shared, and `git local sync`
-carries them.
+its linked worktrees: roles say which paths are shared, `git local sync`
+carries them, and `git local run` keeps them carried while a session runs.
 
 Everything on this page is experimental. Commands, file formats and output
 may change in a later release. A repository that never sets a role behaves
@@ -194,12 +194,64 @@ git local sync --outbound-only --writer agent-a
 git local sync --dry-run --json
 ```
 
+## 4. Carrier: git local run
+
+4.1 `git local run -- <command> [args...]` carries a session for as long as
+its command runs. Start it from your own shell, in the checkout the session
+works in; it runs on the host, outside any sandbox the command runs in. Never
+ask an agent to run `git local` itself: an agent's sandbox can't write the
+main checkout, and its shell may not find the same `git-local`.
+
+4.2 In a linked worktree, `run`:
+
+1. syncs both ways, so main's notes are in the worktree before the command
+   starts (when this first sync fails, the command isn't started);
+2. starts the command as its child, with the terminal attached;
+3. every `--interval` (default 30s) syncs outbound only, so it never
+   rewrites a file under the command, and snapshots the worktree's selection;
+4. when the command exits, syncs both ways and snapshots once more;
+5. prints a report on standard error (paths carried each way, merges,
+   conflicts, main-only writes, snapshots, warnings) and saves it as JSON
+   under `<git common dir>/gitlocal/workspaces/<id>/runs/` (the newest 100
+   are kept);
+6. exits with the command's exit status (128 plus the signal number when a
+   signal ended it). When the command succeeded but the last sync failed,
+   `run` exits with its own status for that failure.
+
+4.3 In the main checkout there is nothing to carry: `run` only snapshots,
+every interval and at the end.
+
+4.4 Ctrl-C, SIGTERM and SIGHUP that would end `run` go to the command
+instead, and `run` waits for it, then takes its last step. A Ctrl-C typed in
+the terminal already reaches the command, so `run` doesn't send it twice.
+On Windows the console delivers Ctrl-C to the command itself.
+
+4.5 One carrier holds a workspace at a time: a second `run` (or an attached
+carrier) on the same workspace is refused with exit 3.
+
+4.6 Snapshots carry the `--writer` label (default `git-local-run`), so
+`git local log --provenance --writer <label>` lists what the session wrote.
+
+4.7 A worktree session of an agent whose sandbox is read-only by default
+needs a mode that may write its worktree; for Codex that is
+`-s workspace-write`. The carrier does the writes outside the worktree.
+
+### Command
+
+```bash
+git local run --writer codex-wt1 -- codex -s workspace-write
+```
+
+```bash
+git local run --interval 10s --json -- ./scripts/agent-session.sh
+```
+
 ## Appendix A: session hooks (informative)
 
 Tools that start and end sessions can run the sync for the user. For
 example, a Claude Code `SessionStart` hook and a `Stop` hook can each run
 `git local sync`, and a `PostToolUse` hook on file edits can run
 `git local sync --outbound-only`. A Codex or Gemini CLI session started from
-a shell can be wrapped the same way: a full sync before, polls with
-`--outbound-only` while it runs, and a full sync after. Sessions that no
-shell starts need the tool's own hooks to call the same commands.
+a shell is wrapped by `git local run` (section 4), for example
+`git local run -- codex -s workspace-write`. Sessions that no shell starts
+need the tool's own hooks to call the same commands.
