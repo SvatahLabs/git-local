@@ -231,16 +231,20 @@ every interval and at the end.
 4.4 Ctrl-C, SIGTERM and SIGHUP that would end `run` go to the command
 instead, and `run` waits for it, then takes its last step. Signals that
 arrive after the command exited are ignored until the report is saved, so
-they don't cut the last sync. A signal ignored when `run` started (`nohup`
-ignores SIGHUP) stays ignored, by `run` and by the command. A Ctrl-C typed
+they don't cut the last sync. A SIGHUP or SIGINT ignored when `run` started
+(`nohup` ignores SIGHUP) stays ignored, by `run` and by the command; an
+ignored SIGTERM isn't kept. A signal sent to the whole process group (a
+background job, `timeout`, systemd) reaches the command twice: directly and
+from `run`. A Ctrl-C typed
 in `run`'s controlling terminal while it is in the foreground already
 reaches the command, so `run` doesn't send it again, whatever its standard
 input is; for the same reason a SIGINT sent to `run` alone while it is in
 the foreground isn't passed on (send SIGTERM instead). On Windows the
 console delivers Ctrl-C to the command itself.
 
-4.5 One carrier holds a workspace at a time: a second `run` (or an attached
-carrier) on the same workspace is refused with exit 3.
+4.5 One carrier holds a workspace at a time: a second `run` on a workspace
+that `run` or an attached carrier holds is refused with exit 3. `--attach`
+skips such a checkout with a warning instead (section 4.8).
 
 4.6 Snapshots carry the `--writer` label (default `git-local-run`), so
 `git local log --provenance --writer <label>` lists what the session wrote.
@@ -258,19 +262,33 @@ worktree has been quiet. In each linked worktree it:
 
 1. syncs outbound only and snapshots when it starts;
 2. every interval syncs outbound only and snapshots, as `run` does;
-3. after two intervals in a row that carried nothing, also syncs inbound,
-   so main's later notes reach a session that has gone quiet (a path the
-   sync can't carry, such as a symbolic link, doesn't count as activity);
+3. after two intervals in a row with no activity, also syncs inbound, so
+   main's later notes reach a session that has gone quiet. Activity is a
+   file carried, merged or skipped, a new conflict, a snapshot that
+   changed, or an error, so a sync that keeps failing keeps inbound syncs
+   off (the report lists the errors). A path the sync holds on every pass,
+   such as a symbolic link, doesn't count. A session quiet for longer that
+   then writes back a stale copy of a file can still replace an edit made
+   in the main checkout; the earlier version stays in the history;
 4. when a worktree is removed, stops carrying it and keeps its report
    (`worktreeRemoved`), and exits by itself when no checkout is left;
 5. on Ctrl-C, SIGTERM or SIGHUP, syncs and snapshots once more (inbound too
    only when the worktree has been quiet for two intervals), then prints and
-   saves one report per checkout. A second signal ends it at once.
+   saves one report per checkout. A second signal ends it at once, except
+   while the last sync waits for the repository lock that another
+   git-local command holds: then only SIGQUIT or SIGKILL end it, and
+   otherwise it finishes once the lock is free.
+
+A session that changes a selected file while the first or last snapshot
+reads it fails that snapshot ("captured file changed"): at the start the
+checkout is skipped, at the stop the last sync is reported as failed and
+`--attach` exits 3. The snapshots in between treat it as harmless.
 
 A checkout named twice is carried once. A checkout that can't be attached
 (another carrier holds it, it has no git-local workspace, or its first sync
 fails) is skipped with a warning, and the others are carried; when none can
-be, `--attach` exits with the first one's error. An attached carrier holds
+be, `--attach` exits with the first one's error; when some can, it exits 0
+after its warnings. An attached carrier holds
 the same per-workspace lock as `run`, so a workspace is carried by one of
 them at a time. A user service that keeps
 `--attach` running across logins isn't part of this release.
@@ -381,10 +399,10 @@ counted; one that vanishes during the listing is skipped.
 
 6.5 Dates, titles, branches and kinds come from front matter, with the
 fallbacks in section 5.4. A handover's are read from its first 8 KiB; a
-learning page's newest `updated:` line from its first MiB. A writer comes from the newest 200 snapshots of
-this workspace (`unknown` when none of them changed the file). Without
-git-local in the repository it still lists the files, with unknown writers
-and a warning.
+learning page's newest `updated:` line from its first MiB. A writer comes
+from the newest 200 snapshots of this workspace (`unknown` when none of
+them changed the file). Without git-local in the repository it still lists
+the files, with unknown writers and a warning.
 
 6.6 JSON returns `trustRule`, `root`, `branch`, `worktree`,
 `currentBranch`, `recent` and `learning` (items with `path`, `updated`,

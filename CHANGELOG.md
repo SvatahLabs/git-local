@@ -111,10 +111,8 @@ The known limitations of 1.0.0 still apply (see
     When only some of the named checkouts can be attached, `--attach` exits
     0 after its warnings.
   - A last sync that waits for the repository lock (held by another
-    git-local command) can't be stopped by more Ctrl-C, SIGTERM or SIGHUP,
-    although section 4.8 of the agent context page says a second signal
-    ends `--attach` at once; only SIGQUIT or SIGKILL end it. It finishes
-    once the lock is free.
+    git-local command) can't be stopped by more Ctrl-C, SIGTERM or SIGHUP;
+    only SIGQUIT or SIGKILL end it. It finishes once the lock is free.
   - After two quiet intervals `--attach` syncs inbound. A session quiet for
     longer that then writes back a stale copy of a file can still replace an
     edit made in the main checkout; the earlier version stays in the history.
