@@ -76,6 +76,14 @@ repository that sets no role behaves as in 1.0.0.
   the seed is named before anything is written. Files elsewhere
   in the selection still refuse.
 
+### Fixed
+
+- `git local backup push` and `backup restore` name an untrusted TLS
+  certificate when Git uses a newer libcurl with GnuTLS (Ubuntu 26.04
+  and later), which words it "SSL certificate verification failed:
+  certificate signer not trusted". 1.0.0 reported only that the push or
+  fetch failed.
+
 ### Upgrading from 1.0.0
 
 - Replace the executable in every worktree and on every machine that shares
@@ -128,6 +136,9 @@ The known limitations of 1.0.0 still apply (see
   - On Windows only Ctrl-C stops `--attach`; closing its console or logging
     off ends it without a last sync. A user service that keeps `--attach`
     running isn't included.
+  - On Windows, `git worktree remove` can fail with "Permission denied"
+    while `run --attach` is mid-step in that worktree, because Windows
+    doesn't delete open files. Stop `--attach` first, or retry the removal.
 - **Briefing (`git local context`):**
   - A branch or worktree name longer than about 7.5 KiB pushes the header,
     and so the briefing, past the 8 KiB cap. `--json` output isn't capped.

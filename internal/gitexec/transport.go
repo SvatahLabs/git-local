@@ -33,7 +33,7 @@ var transportClasses = []struct {
 	patterns      []string
 }{
 	{"the remote's TLS certificate isn't trusted, or the TLS connection failed", "if a private certificate authority signed it, set http.sslCAInfo (or http.<url>.sslCAInfo) to that authority's certificate in your global Git config",
-		[]string{"ssl certificate problem", "certificate verify failed", "server certificate verification failed", "unable to get local issuer certificate", "self-signed certificate", "self signed certificate", "certificate has expired", "ssl_connect", "ssl connect error", "schannel", "gnutls", "tls handshake", "ssl: "}},
+		[]string{"ssl certificate problem", "certificate verify failed", "server certificate verification failed", "certificate verification failed", "certificate signer not trusted", "unable to get local issuer certificate", "self-signed certificate", "self signed certificate", "certificate has expired", "ssl_connect", "ssl connect error", "schannel", "gnutls", "tls handshake", "ssl: "}},
 	{"authentication failed", "configure a credential helper (credential.helper or credential.<url>.helper in your global Git config) for an HTTPS remote, or an SSH key and known_hosts entry for an SSH remote",
 		[]string{"authentication failed", "could not read username", "could not read password", "terminal prompts disabled", "permission denied (publickey", "host key verification failed", "invalid username or password", "returned error: 401"}},
 	{"the remote or its proxy couldn't be reached", "check the URL, your network, and http.proxy (or http.<url>.proxy) in your global Git config",

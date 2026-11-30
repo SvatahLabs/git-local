@@ -271,7 +271,9 @@ worktree has been quiet. In each linked worktree it:
    then writes back a stale copy of a file can still replace an edit made
    in the main checkout; the earlier version stays in the history;
 4. when a worktree is removed, stops carrying it and keeps its report
-   (`worktreeRemoved`), and exits by itself when no checkout is left;
+   (`worktreeRemoved`), and exits by itself when no checkout is left. On
+   Windows, `git worktree remove` can fail with "Permission denied" while
+   a step has files open in that worktree; stop `--attach` first or retry;
 5. on Ctrl-C, SIGTERM or SIGHUP, syncs and snapshots once more (inbound too
    only when the worktree has been quiet for two intervals), then prints and
    saves one report per checkout. A second signal ends it at once, except

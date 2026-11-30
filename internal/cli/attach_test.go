@@ -85,7 +85,7 @@ func TestAttachEndsWhenTheWorktreeIsRemoved(t *testing.T) {
 	// A note carried to main comes from a tick, so the start step is over.
 	writeFixture(t, linked, ".handovers/to-main.md", "worktree note\n")
 	waitForContent(t, filepath.Join(repo.Root, ".handovers", "to-main.md"), "worktree note")
-	repo.Git("worktree", "remove", "--force", linked)
+	removeWorktreeRetrying(t, repo, linked)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
@@ -104,6 +104,27 @@ func TestAttachEndsWhenTheWorktreeIsRemoved(t *testing.T) {
 		t.Fatalf("no saved report: %v", report)
 	} else if _, err := os.Stat(path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// removeWorktreeRetrying removes the linked worktree. On Windows a file the
+// attached carrier has open mid-step can't be deleted ("Permission denied"),
+// so the removal is retried for up to 30 seconds.
+func removeWorktreeRetrying(t *testing.T, repo *testutil.Repo, linked string) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		cmd := exec.Command(repo.GitPath, "worktree", "remove", "--force", linked)
+		cmd.Dir = repo.Root
+		cmd.Env = repo.Env
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return
+		}
+		if runtime.GOOS != "windows" || time.Now().After(deadline) {
+			t.Fatalf("git worktree remove --force: %v\n%s", err, out)
+		}
+		time.Sleep(500 * time.Millisecond)
 	}
 }
 

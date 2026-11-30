@@ -147,3 +147,22 @@ func TestTransportCausesIgnoreURLsAndMaskEveryPasswordForm(t *testing.T) {
 		}
 	}
 }
+
+// GL-192: Git linked with libcurl-gnutls 8.18 (Ubuntu 26.04) words an
+// untrusted certificate differently; backup still names the TLS cause, not
+// the connection.
+func TestTransportCauseNamesGnuTLSCertificateFailures(t *testing.T) {
+	for _, stderr := range []string{
+		"fatal: unable to access 'https://u:ab@cd+ef@127.0.0.1:41234/x.git/': SSL certificate verification failed: certificate signer not trusted. (CAfile: /etc/ssl/certs/ca-certificates.crt CRLfile: none)",
+		"fatal: unable to access 'https://backup.example/x.git/': server certificate verification failed. CAfile: none CRLfile: none",
+	} {
+		err := transportError(&Error{Command: "push", Code: 128, stderr: stderr}, nil)
+		var te *TransportError
+		if !errors.As(err, &te) || !strings.Contains(te.Cause, "TLS certificate") {
+			t.Fatalf("%q: %v", stderr, err)
+		}
+		if strings.Contains(te.Error(), "cd+ef") {
+			t.Fatalf("password printed: %s", te.Error())
+		}
+	}
+}

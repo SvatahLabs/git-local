@@ -54,7 +54,8 @@ jobs:
           go-version: ${{ matrix.go }}
           check-latest: true
       - run: git --version
-      - run: go test -race -parallel 4 -timeout 30m ./...
+      # Windows packages run about twice as long; configtx passed 30m there.
+      - run: go test -race -parallel 4 -timeout ${{ matrix.os == 'windows-latest' && '60m' || '30m' }} ./...
       - run: go vet ./...
       - run: go build -o bin/ ./cmd/git-local
         env:
