@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -109,7 +110,10 @@ func TestAttachEndsWhenTheWorktreeIsRemoved(t *testing.T) {
 
 // removeWorktreeRetrying removes the linked worktree. On Windows a file the
 // attached carrier has open mid-step can't be deleted ("Permission denied"),
-// so the removal is retried for up to 30 seconds.
+// and Git unregisters the worktree even when deleting its folder fails, so a
+// second `git worktree remove` says "is not a working tree". From then on the
+// leftover folder is deleted directly, retried for up to 30 seconds; the
+// carrier ends once the folder is gone.
 func removeWorktreeRetrying(t *testing.T, repo *testutil.Repo, linked string) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -123,6 +127,23 @@ func removeWorktreeRetrying(t *testing.T, repo *testutil.Repo, linked string) {
 		}
 		if runtime.GOOS != "windows" || time.Now().After(deadline) {
 			t.Fatalf("git worktree remove --force: %v\n%s", err, out)
+		}
+		if strings.Contains(string(out), "is not a working tree") {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	for {
+		err := os.RemoveAll(linked)
+		if err == nil {
+			if _, err = os.Stat(linked); os.IsNotExist(err) {
+				return
+			} else if err == nil {
+				err = errors.New("the folder is still there")
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("deleting the unregistered worktree %s: %v", linked, err)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
