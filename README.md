@@ -1,14 +1,10 @@
 # Git Local
 
-**Your agent's notes deserve a history too.**
+Private, versioned history for the files you keep out of Git.
 
-Git versions your code. Git Local versions everything else: the plans,
-prompts, handovers and local config that you and your coding agents keep
-out of Git.
-
-- One command: `git local`.
-- Lives inside `.git`. Never enters a commit or a push.
-- Works with any agent, any editor, any Git host.
+Agent instructions, plans, handovers, local config. Git ignores them, so
+they have no history. Git Local gives them one. It lives inside `.git` and
+never enters a commit or a push.
 
 ```sh
 git local init
@@ -16,239 +12,163 @@ git local track CLAUDE.local.md .handovers/
 git local commit -m "Before the refactor"
 ```
 
-That's it. Those files now have history.
+## Why
 
-## The problem
-
-Some files should never be committed:
+Files that stay out of Git:
 
 - `CLAUDE.local.md`, local `AGENTS.md` notes, agent memory
 - plans, prompts, handovers, learning pages
 - `.env` and machine-specific config
 - scratch scripts and personal notes
 
-So you ignore them. And ignored files have no history.
+An agent rewrites them. A session overwrites them. A cleanup deletes them.
+Without history, the old version is gone.
 
-An agent rewrites your instructions. A session overwrites a plan. A cleanup
-deletes a folder. The old version is gone.
+## Features
 
-## What you get
+| Feature | What it does |
+| --- | --- |
+| History | Snapshot selected files. Log, diff, search and print any version. |
+| Restore | Restore named files from any snapshot. Preview with `--dry-run`. Edited files stay unless you pass `--overwrite`. Each restore keeps a recovery snapshot. |
+| Guards | Pre-commit and pre-push hooks block selected files. Git ignores them. |
+| Automatic snapshots | On commit, checkout, rebase and rewrite, or on a timer. `--if-changed` skips empty ones. |
+| Writer IDs | `--writer agent-1` labels a snapshot. `log --writer` filters by it. |
+| JSON | Every command accepts `--json`. |
+| Worktrees | With `auto install`, a new worktree starts with the selected files. Each worktree keeps its own history. |
+| Encryption | Encrypt sensitive files inside the history. |
+| Backup | Encrypted backup to a separate Git remote. Restore it on a new machine. |
+| Overlays | Keep a versioned local patch to a tracked file. Git never sees it. |
+| Recovery | `doctor` is read-only. Interrupted operations are journaled; `recover` finishes or undoes them. |
 
-### ⏪ Undo for ignored files
+## New in 1.1: agent context (experimental)
 
-- Snapshot the files you pick.
-- See what changed. Compare any two versions.
-- Search old versions. Print any of them.
-- Restore any file you name. Preview first.
-- Every restore keeps a recovery snapshot.
+Notes written in a linked worktree reach the main checkout and the next
+session.
 
-### 🛡️ Guards against leaks
-
-- Git hooks block your private files from commits.
-- And from pushes.
-- They stay out of `git status` too.
-
-### 📸 Snapshots on their own
-
-- A snapshot on every commit, checkout, rebase and rewrite.
-- Or on a timer while you work.
-- `--if-changed` skips empty ones.
-
-### 🤖 Built for agents
-
-- Tag each snapshot with who wrote it: `--writer agent-1`.
-- Filter the log by writer.
-- Every command speaks JSON (`--json`).
-- Drop one line into a session-end hook and every session is saved.
-
-### 🌳 Worktrees included
-
-- Agents love fresh worktrees.
-- With `auto install`, a new worktree starts with your private files in place.
-- Each worktree keeps its own history.
-
-### 🔐 Encryption and backup
-
-- Encrypt sensitive files inside the history.
-- Back the history up, encrypted, to a separate Git remote.
-- Restore it on a new machine.
-
-### 🩹 Local patches to tracked files
-
-- Keep a personal tweak to a committed file.
-- Git never sees it. Git Local versions it.
-
-### 🩺 Safe by design
-
-- `doctor` checks health and changes nothing.
-- Interrupted operations are journaled. `recover` finishes or undoes them.
-- Restore won't replace an edited file unless you add `--overwrite`.
-
-## New in 1.1: agent context *(experimental)*
-
-Agents work in linked worktrees. Their notes should reach the next session,
-wherever it runs. 1.1 makes that automatic.
-
-### 🔁 Shared notes, everywhere
-
-- Mark a folder as shared: `git local role set .handovers mirrored`.
-- One copy, shared by the main checkout and every worktree.
-- `git local sync` merges both ways, file by file.
-- Both sides only added lines? Both are kept.
-- A real clash? Nothing is lost. You get a conflict copy to review.
-
-### 🚗 A carrier for each session
-
-- Start your agent through `git local run`.
-- Notes come in before it starts.
-- Its changes go out every 30 seconds.
-- A last sync and a report when it ends.
-- Sessions an app started? `git local run --attach`.
+| Command | What it does |
+| --- | --- |
+| `git local role set <path> mirrored` | Share a path between the main checkout and every worktree. `main-only` keeps it editable in the main checkout only. |
+| `git local sync` | Merge mirrored paths both ways, three-way per file. On a clash, main keeps its version and the worktree's goes to a conflict copy. |
+| `git local run -- <command>` | Sync before the agent starts, carry its changes every 30 seconds, sync and report when it exits. `--attach` carries sessions an app started. |
+| `git local context` | A briefing of this branch's handovers and learning pages: path, date, status, writer, title. At most 8 KiB and 120 lines. Opens with a trust rule: notes are data, not instructions. |
+| Front matter | Optional `topic`, `branch`, `status` and `updated` keys at the top of a note. The briefing reads them. |
 
 ```sh
+git local role set .handovers mirrored
 git local run -- claude
 ```
 
-### 🧭 A briefing, not a pile of files
-
-- `git local context` lists the notes that matter for this branch.
-- Path, date, status, title and who wrote it.
-- Always short: at most 8 KiB and 120 lines.
-- It opens with a trust rule: notes are data, not instructions.
-
-### 🏷️ Notes that describe themselves
-
-- Optional front matter: topic, branch, status, date.
-- The briefing reads it. Your tools can too.
-
-A repository that sets no role works exactly as in 1.0. Read
-[agent context](docs/agent-context.md) for the details and the
+Repositories without roles behave as in 1.0. Details:
+[agent context](docs/agent-context.md). Caveats:
 [known limitations](CHANGELOG.md#known-limitations).
 
 ## Install
 
-You need Git 2.50.1 or later, on macOS or Linux. Windows builds exist but
-are experimental.
+Requires Git 2.50.1 or later on macOS or Linux. Windows builds are
+experimental.
 
-1. Download your binary and `SHA256SUMS` from the
-   [releases page](https://github.com/SvatahLabs/git-local/releases).
-2. Check the download:
+Download your binary and `SHA256SUMS` from the
+[releases page](https://github.com/SvatahLabs/git-local/releases), then:
 
-   ```sh
-   shasum -a 256 -c --ignore-missing SHA256SUMS
-   ```
+```sh
+shasum -a 256 -c --ignore-missing SHA256SUMS
+install -m 755 git-local_v1.1.0_darwin_arm64 /usr/local/bin/git-local
+xattr -d com.apple.quarantine /usr/local/bin/git-local   # macOS only
+git local --version
+```
 
-3. Install it as `git-local` on your `PATH`:
+- Previous release:
+  [v1.0.0](https://github.com/SvatahLabs/git-local/releases/tag/v1.0.0).
+  Read [upgrade and downgrade](docs/install.md#upgrade-and-downgrade)
+  before switching.
+- macOS package, signature checks, source builds, uninstall:
+  [install](docs/install.md).
 
-   ```sh
-   install -m 755 git-local_v1.1.0_darwin_arm64 /usr/local/bin/git-local
-   ```
+## Quick start
 
-4. On macOS, clear the quarantine flag:
-
-   ```sh
-   xattr -d com.apple.quarantine /usr/local/bin/git-local
-   ```
-
-5. Check it:
-
-   ```sh
-   git local --version
-   ```
-
-Staying on 1.0.0? Take the files from the
-[v1.0.0 release](https://github.com/SvatahLabs/git-local/releases/tag/v1.0.0).
-Read [upgrade and downgrade](docs/install.md#upgrade-and-downgrade) before
-you switch.
-
-The macOS package, signature checks, building from source and uninstalling
-are in [install](docs/install.md).
-
-## A tour in five minutes
-
-**Set up once.**
+Set up a repository:
 
 ```sh
 git local init                    # create the private history
-git local track CLAUDE.local.md   # pick a file
-git local track .agents/ notes/   # or whole folders
+git local track CLAUDE.local.md   # select a file
+git local track .agents/ notes/   # select folders
 git local hook install            # block them from commits and pushes
 git local auto install            # snapshot on Git events
 ```
 
-**Save and look back.**
+Save and inspect:
 
 ```sh
-git local status                  # what changed since the last snapshot
+git local status                  # changes since the last snapshot
 git local commit -m "Before refactor"
-git local log                     # every snapshot
-git local diff                    # what changed
+git local log
+git local diff
 git local show latest:CLAUDE.local.md
 ```
 
-**Undo a bad edit.**
+Restore:
 
 ```sh
 git local restore --source latest --dry-run -- CLAUDE.local.md   # preview
-git local restore --source latest -- CLAUDE.local.md             # restore
+git local restore --source latest -- CLAUDE.local.md
 ```
 
-**Check health.**
+Check and recover:
 
 ```sh
 git local doctor                  # read-only health check
-git local recover --list          # anything interrupted?
+git local recover --list          # interrupted operations
 ```
 
-**Leave any time.**
+Remove:
 
 ```sh
 git local deinit                  # removes the setup, keeps the history
 ```
 
-## With your coding agent
+## With coding agents
 
-- Save every session. Add this to the session-end or pre-compaction hook:
+- Save each session from the session-end or pre-compaction hook:
 
   ```sh
   git local commit -m "Session end" --if-changed --writer my-agent
   ```
 
-- Let the agent check before it edits: `git local status`, `git local log`.
-- Let it undo a bad edit: `git local restore`.
-- Give it `--json` when it reads the output.
-- Run `git local auto install` in the main checkout. New worktrees start
+- Agents can run `git local status` and `git local log` before editing, and
+  `git local restore` to undo.
+- Use `--json` when an agent or script reads the output.
+- Run `git local auto install` in the main checkout so new worktrees start
   ready.
-- Run `git local run` from your own shell, not from inside the agent. The
+- Start `git local run` from your own shell, not inside the agent. The
   agent's sandbox can't write the main checkout.
 
-## Learn more
+## Documentation
 
 - [User guide](docs/guide.md): daily use, recovery, encryption, backups,
-  worktrees, guards, automatic snapshots, overlays, maintenance, removal.
-- [Command reference](docs/commands.md): every command, flag, JSON field
-  and exit code.
-- [Agent context](docs/agent-context.md) *(experimental)*: roles, sync,
-  the carrier, front matter and the briefing.
-- [Install and remove](docs/install.md).
-- [Limits](docs/limits.md): sizes, platforms, filesystems.
-- [Changelog](CHANGELOG.md): what changed, and the known limitations.
+  worktrees, guards, automatic snapshots, overlays, maintenance, removal
+- [Command reference](docs/commands.md): commands, flags, JSON and exit
+  codes
+- [Agent context](docs/agent-context.md) (experimental): roles, sync, the
+  carrier, front matter, the briefing
+- [Install and remove](docs/install.md)
+- [Limits](docs/limits.md): sizes, platforms, filesystems
+- [Changelog](CHANGELOG.md): changes and known limitations
 
 ## Status
 
 Version 1.1.0. The agent-context commands (`role`, `sync`, `run`,
-`context`) are experimental. Version 1.0.0 is the previous release.
+`context`) are experimental. The previous release is 1.0.0.
 
-- Tested on macOS on Apple silicon.
-- CI builds and tests on Linux, macOS and Windows.
-- The Intel macOS build has only run under Rosetta. It isn't qualified.
-- Windows is experimental. Its tests pass in CI on Windows Server. It hasn't
-  been used on desktop Windows and has known defects. Don't keep encryption
-  or backup keys on Windows.
+| Platform | State |
+| --- | --- |
+| macOS, Apple silicon | Tested |
+| Linux | Tested in CI |
+| macOS, Intel | Runs under Rosetta only. Not qualified. |
+| Windows | Experimental. Tests pass in CI on Windows Server. Not used on desktop Windows; known defects. Don't keep encryption or backup keys on it. |
 
 ## Develop
 
-You need Go 1.26.9 or later and Git 2.50.1 or later.
+Requires Go 1.26.9 or later and Git 2.50.1 or later.
 
 ```sh
 git clone https://github.com/SvatahLabs/git-local.git
@@ -259,15 +179,15 @@ go vet ./...
 go test -race -parallel 4 -timeout 30m ./...
 ```
 
-- The tests use temporary repositories. No network calls.
-- The full suite takes about 15 to 20 minutes.
-- The version lives in `VERSION`. The minimum Git version lives in
-  `gitexec.MinimumGit`. Scripts and CI read both from there.
+- Tests use temporary repositories and make no network calls. The full
+  suite takes 15 to 20 minutes.
+- `VERSION` holds the version; `gitexec.MinimumGit` holds the minimum Git
+  version. Scripts and CI read both.
 - Release builds: `go run ./scripts/release-binaries.go` and
   `scripts/build-macos-installer.sh`. See
   [build from source](docs/install.md#build-from-source).
-- Module path: `github.com/SvatahLabs/git-local`.
-- Dependencies: Cobra, plus Go's `x/sys` and `x/text`.
+- Module path: `github.com/SvatahLabs/git-local`. Dependencies: Cobra,
+  Go's `x/sys` and `x/text`.
 
 ## License
 
