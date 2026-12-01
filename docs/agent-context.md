@@ -433,3 +433,47 @@ a shell is wrapped by `git local run` (section 4), for example
 `git local run -- codex -s workspace-write`. Sessions that no shell starts
 need the tool's own hooks to call the same commands, or an attached carrier
 (section 4.8) started from a shell.
+
+A start-up hook is also how a session gets the briefing (section 6): an
+agent rarely runs a command it has to remember. In Claude Code, the standard
+output of a `SessionStart` hook is added to the session's context, so a
+hook that prints `git local context` hands every session the briefing when
+it starts, resumes and after its context is compacted. The briefing is
+capped (6.4), so it can't flood the session. Register the hook in
+`~/.claude/settings.json` (all projects) or `.claude/settings.json` (one
+repository):
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh ~/.claude/hooks/git-local-context.sh",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+`~/.claude/hooks/git-local-context.sh`:
+
+```sh
+#!/bin/sh
+# Print the git-local briefing for a SessionStart hook. The hook runs in
+# the session's folder. Outside a Git repository, or when git-local fails,
+# it prints nothing and exits 0, so it never blocks a session.
+out=$(git local context 2>/dev/null) && printf '%s\n' "$out"
+exit 0
+```
+
+The output is printed only when the command succeeds, so a failure adds
+nothing to the session. If the command hangs, Claude Code stops the hook at
+its `timeout` and the session starts without the briefing. Other tools
+with start-up hooks can run the same script.
