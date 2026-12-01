@@ -1,8 +1,8 @@
 // Package contextsync carries the mirrored context paths of a linked worktree
-// to and from the main checkout (git local sync, experimental). The merge and
-// its journal live in configtx; this package reads the first sync's bases
-// from the seed snapshot, reports writes to main-only paths, and snapshots
-// each side that changed.
+// to and from the main checkout (git local sync). The merge and its journal
+// live in configtx; this package reads the first sync's bases from the seed
+// snapshot, reports writes to main-only paths, and snapshots each side that
+// changed.
 package contextsync
 
 import (

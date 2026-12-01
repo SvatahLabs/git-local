@@ -1,9 +1,8 @@
 // Package carrier keeps a checkout's context paths carried and snapshotted
-// for the life of a session (git local run, experimental). It runs on the
-// host, outside any sandbox the session's command runs in: in a linked
-// worktree each step syncs the mirrored paths with the main checkout
-// (contextsync) and snapshots the checkout's selection; in the main checkout a
-// step only snapshots. One carrier holds a workspace at a time.
+// for the life of a session (git local run). It runs on the host, outside
+// any sandbox the session's command runs in: in a linked worktree each step
+// syncs the mirrored paths with the main checkout (contextsync) and snapshots
+// the checkout's selection; in the main checkout a step only snapshots. One carrier holds a workspace at a time.
 package carrier
 
 import (

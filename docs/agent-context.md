@@ -1,4 +1,4 @@
-# Agent context (experimental)
+# Agent context
 
 Coding agents that work in linked worktrees keep notes for later sessions:
 handovers, learning pages, ledgers. With git-local those notes are selected
@@ -9,12 +9,11 @@ carries them, `git local run` keeps them carried while a session runs, front
 matter describes each note, and `git local context` lists them in a bounded
 briefing.
 
-Everything on this page is experimental: it came in 1.1.0, and commands,
-file formats and output may change in a later release. A repository that
-never sets a role behaves exactly as in 1.0.0. The known limitations of
-this release, among them exit statuses seen through `git` after a signal
-and cases where `run --attach` exits 3 or can't be stopped, are listed in
-the [changelog](../CHANGELOG.md#known-limitations); going back to 1.0.0 is
+Everything on this page came in 1.1.0. A repository that never sets a role
+behaves exactly as in 1.0.0. The known limitations, among them exit statuses
+seen through `git` after a signal and cases where `run --attach` exits 3 or
+can't be stopped, are listed in the
+[changelog](../CHANGELOG.md#known-limitations); going back to 1.0.0 is
 covered in [install](install.md#upgrade-and-downgrade).
 
 "MUST", "SHOULD" and "MAY" have their usual meaning.

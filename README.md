@@ -40,7 +40,7 @@ Without history, the old version is gone.
 | Overlays | Keep a versioned local patch to a tracked file. Git never sees it. |
 | Recovery | `doctor` is read-only. Interrupted operations are journaled; `recover` finishes or undoes them. |
 
-## New in 1.1: agent context (experimental)
+## New in 1.1: agent context
 
 Notes written in a linked worktree reach the main checkout and the next
 session.
@@ -148,16 +148,15 @@ git local deinit                  # removes the setup, keeps the history
   worktrees, guards, automatic snapshots, overlays, maintenance, removal
 - [Command reference](docs/commands.md): commands, flags, JSON and exit
   codes
-- [Agent context](docs/agent-context.md) (experimental): roles, sync, the
-  carrier, front matter, the briefing
+- [Agent context](docs/agent-context.md): roles, sync, the carrier, front
+  matter, the briefing
 - [Install and remove](docs/install.md)
 - [Limits](docs/limits.md): sizes, platforms, filesystems
 - [Changelog](CHANGELOG.md): changes and known limitations
 
 ## Status
 
-Version 1.1.0. The agent-context commands (`role`, `sync`, `run`,
-`context`) are experimental. The previous release is 1.0.0.
+Version 1.1.0. The previous release is 1.0.0.
 
 | Platform | State |
 | --- | --- |

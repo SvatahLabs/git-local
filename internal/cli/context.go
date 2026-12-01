@@ -25,12 +25,12 @@ const (
 )
 
 // contextCommand prints a bounded briefing of this checkout's handovers and
-// learning pages (experimental).
+// learning pages.
 func contextCommand() *cobra.Command {
 	var branch string
 	var all bool
 	command := &cobra.Command{Use: "context [--branch <name>] [--all]",
-		Short: "Print a bounded index of this checkout's handovers and learning pages (experimental)", Args: noArgs,
+		Short: "Print a bounded index of this checkout's handovers and learning pages", Args: noArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			return inspectCommand(c, func(r *gitexec.Runner, cwd string) error {
 				return printBriefing(c, r, cwd, branch, all)

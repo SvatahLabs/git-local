@@ -23,13 +23,13 @@ type commandExit struct{ code int }
 func (e commandExit) Error() string { return fmt.Sprintf("the command exited with status %d", e.code) }
 
 // runCommand carries a session's context paths while a command runs, or
-// while attached to checkouts whose sessions it didn't start (experimental).
+// while attached to checkouts whose sessions it didn't start.
 func runCommand() *cobra.Command {
 	var interval time.Duration
 	var writer string
 	var attach bool
 	command := &cobra.Command{Use: "run [--interval 30s] [--writer <id>] -- <command> [args...] | run --attach [<checkout>...]",
-		Short: "Carry and snapshot context paths while a command runs, or attach to running sessions (experimental)",
+		Short: "Carry and snapshot context paths while a command runs, or attach to running sessions",
 		Args: func(_ *cobra.Command, args []string) error {
 			if interval < automatic.MinWatchInterval || interval > automatic.MaxWatchInterval {
 				return usageError{errors.New("git local run requires --interval between 1s and 24h")}

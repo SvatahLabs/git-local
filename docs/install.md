@@ -26,7 +26,7 @@ git local --version
 `--version` names the release and the source commit it was built from.
 
 Every release stays on its own page. To install 1.0.0 instead (it lacks the
-experimental agent-context commands), take the files from the
+agent-context commands), take the files from the
 [v1.0.0 release](https://github.com/SvatahLabs/git-local/releases/tag/v1.0.0)
 and use the names they carry there, with `v1.0.0` in place of `v1.1.0` in
 the commands on this page. Read [upgrade and
@@ -74,7 +74,7 @@ replaces it (package identifier `com.svatah.git-local`; test builds before
 
 **From 1.0.0 to 1.1.0:** replace the executable; there is no migration step.
 A repository set up by 1.0.0 keeps working as it did, and nothing changes
-until you use the experimental commands (`role`, `sync`, `run`, `context`;
+until you use the agent-context commands (`role`, `sync`, `run`, `context`;
 see [agent context](agent-context.md)). A repository that sets no role
 behaves as in 1.0.0. As with any upgrade, use the same version in every
 worktree and on every machine that shares a repository.

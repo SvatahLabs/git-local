@@ -9,11 +9,11 @@ import (
 )
 
 // syncCommand merges the mirrored context paths of a linked worktree with the
-// main checkout (experimental).
+// main checkout.
 func syncCommand() *cobra.Command {
 	var outboundOnly, dryRun, noSnapshot, ignoreSeedJournal bool
 	var writer string
-	command := &cobra.Command{Use: "sync", Short: "Merge this worktree's mirrored paths with the main checkout (experimental)", Args: noArgs,
+	command := &cobra.Command{Use: "sync", Short: "Merge this worktree's mirrored paths with the main checkout", Args: noArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			return inspectCommand(c, func(r *gitexec.Runner, cwd string) error {
 				result, err := contextsync.Run(c.Context(), r, cwd, contextsync.Options{Inbound: !outboundOnly, DryRun: dryRun, Snapshot: !noSnapshot, Writer: writer, IgnoreSeedJournal: ignoreSeedJournal})

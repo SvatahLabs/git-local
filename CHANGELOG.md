@@ -3,6 +3,14 @@
 All notable changes to git-local. Versions follow `major.minor.patch`; a
 rebuilt distributable always gets a new patch version.
 
+## Unreleased
+
+### Changed
+
+- The agent-context commands (`role`, `sync`, `run`, `context`) are no
+  longer experimental: their `--help` and the documentation drop the label.
+  The known limitations listed for 1.1.0 still apply.
+
 ## 1.1.0 (2026-11-29)
 
 Adds agent context: roles, sync, the session carrier (`git local run`) and

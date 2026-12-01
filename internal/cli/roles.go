@@ -10,11 +10,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// roleCommand manages the repository-level roles of context paths
-// (experimental).
+// roleCommand manages the repository-level roles of context paths.
 func roleCommand() *cobra.Command {
-	command := &cobra.Command{Use: "role", Short: "Give selected context paths a repository-wide role (experimental)"}
-	command.AddCommand(&cobra.Command{Use: "set <path> mirrored|main-only", Short: "Record a selected path's role for every worktree (experimental)",
+	command := &cobra.Command{Use: "role", Short: "Give selected context paths a repository-wide role"}
+	command.AddCommand(&cobra.Command{Use: "set <path> mirrored|main-only", Short: "Record a selected path's role for every worktree",
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) != 2 {
 				return usageError{errors.New("provide one path and a role: mirrored or main-only")}
@@ -31,7 +30,7 @@ func roleCommand() *cobra.Command {
 			})
 		},
 	})
-	command.AddCommand(&cobra.Command{Use: "clear <path>", Short: "Remove a path's role; it becomes per-worktree again (experimental)",
+	command.AddCommand(&cobra.Command{Use: "clear <path>", Short: "Remove a path's role; it becomes per-worktree again",
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) != 1 {
 				return usageError{errors.New("provide exactly one path")}
@@ -45,7 +44,7 @@ func roleCommand() *cobra.Command {
 			})
 		},
 	})
-	command.AddCommand(&cobra.Command{Use: "list", Short: "List the repository's context path roles (experimental)", Args: noArgs,
+	command.AddCommand(&cobra.Command{Use: "list", Short: "List the repository's context path roles", Args: noArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			return inspectCommand(c, func(r *gitexec.Runner, cwd string) error {
 				set, err := configtx.ReadRoles(c.Context(), r, cwd)
