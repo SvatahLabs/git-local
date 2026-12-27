@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -23,7 +24,10 @@ type Plan struct {
 	Entries     []Entry
 	Directories []string
 	Missing     []Rule
-	Ownership   Ownership
+	// Worktrees are the linked worktrees of this repository below selected
+	// directories; nothing in them is an entry.
+	Worktrees []string
+	Ownership Ownership
 }
 
 // Engine owns no persistent state and never reads regular-file contents. Domain
@@ -108,6 +112,13 @@ func (e *Engine) PlanTrack(ctx context.Context, s State, cwd string, args ...str
 		kind := "file"
 		if fi.IsDir() {
 			kind = "directory"
+			entries, err := e.files.ReadDir(path)
+			if err != nil {
+				return Plan{}, err
+			}
+			if nested := e.nested(path, entries); nested != nil {
+				return Plan{}, nested
+			}
 		} else if fi.Mode()&os.ModeSymlink == 0 && !fi.Mode().IsRegular() {
 			return Plan{}, fmt.Errorf("unsupported selected file type at %q", path)
 		}
@@ -200,7 +211,7 @@ func (e *Engine) Validate(ctx context.Context, s State) (Plan, error) {
 		if kind != r.Kind {
 			return Plan{}, fmt.Errorf("selection kind changed at %q; untrack it before re-tracking", r.Path)
 		}
-		if err = e.walk(ctx, n, r.Path, aliases, &plan.Entries, &plan.Directories); err != nil {
+		if err = e.walk(ctx, n, r.Path, aliases, &plan); err != nil {
 			return Plan{}, err
 		}
 	}
@@ -234,27 +245,13 @@ func (e *Engine) boundaries(path string) error {
 		if err != nil {
 			return err
 		}
-		if err = nestedRepository(parent, entries); err != nil {
-			return err
+		if nested := e.nested(parent, entries); nested != nil {
+			return nested
 		}
 	}
 	return nil
 }
-func nestedRepository(path string, entries []os.DirEntry) error {
-	found := map[string]bool{}
-	for _, entry := range entries {
-		key := storage.AliasKey(entry.Name())
-		found[key] = true
-		if key == ".git" || strings.HasPrefix(key, "git~") {
-			return fmt.Errorf("nested repository or Git metadata at %q", path)
-		}
-	}
-	if found["head"] && found["config"] && found["objects"] && found["refs"] {
-		return fmt.Errorf("nested bare repository at %q", path)
-	}
-	return nil
-}
-func (e *Engine) walk(ctx context.Context, s State, path string, aliases map[string]string, out *[]Entry, directories *[]string) error {
+func (e *Engine) walk(ctx context.Context, s State, path string, aliases map[string]string, plan *Plan) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -273,24 +270,30 @@ func (e *Engine) walk(ctx context.Context, s State, path string, aliases map[str
 		if err != nil {
 			return fmt.Errorf("inspect link %q: %w", path, err)
 		}
-		*out = append(*out, Entry{path, fi.Mode(), target})
+		plan.Entries = append(plan.Entries, Entry{path, fi.Mode(), target})
 		return nil
 	}
 	if err = storage.ValidateInfo(fi); err != nil {
 		return fmt.Errorf("unsafe selected path %q: %w", path, err)
 	}
 	if fi.IsDir() {
-		*directories = append(*directories, path)
 		entries, err := e.files.ReadDir(path)
 		if err != nil {
 			return err
 		}
-		if err = nestedRepository(path, entries); err != nil {
-			return err
+		if nested := e.nested(path, entries); nested != nil {
+			// A selected directory that is itself a worktree is an error: the
+			// selection would silently save nothing.
+			if nested.Own && !slices.Contains(s.Include, Rule{path, "directory"}) {
+				plan.Worktrees = append(plan.Worktrees, path)
+				return nil
+			}
+			return nested
 		}
+		plan.Directories = append(plan.Directories, path)
 		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 		for _, entry := range entries {
-			if err = e.walk(ctx, s, path+"/"+entry.Name(), aliases, out, directories); err != nil {
+			if err = e.walk(ctx, s, path+"/"+entry.Name(), aliases, plan); err != nil {
 				return err
 			}
 		}
@@ -299,6 +302,6 @@ func (e *Engine) walk(ctx context.Context, s State, path string, aliases map[str
 	if err = e.files.CheckFile(path); err != nil {
 		return err
 	}
-	*out = append(*out, Entry{Path: path, Mode: fi.Mode()})
+	plan.Entries = append(plan.Entries, Entry{Path: path, Mode: fi.Mode()})
 	return nil
 }

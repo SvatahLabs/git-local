@@ -284,6 +284,9 @@ func inspect(ctx context.Context, r *gitexec.Runner, w workspace.Context, state 
 		return result, err
 	}
 	result.conflicts = conflicts
+	if skipped := selection.SkippedWarning(w.Root, plan.Worktrees); skipped != "" {
+		result.status.Warnings = append(result.status.Warnings, skipped)
+	}
 	files, err := storage.OpenDir(w.Root)
 	if err != nil {
 		return result, err

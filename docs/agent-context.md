@@ -183,7 +183,9 @@ repository whose main checkout is initialized, still refuse.
 
 3.10 Sync refuses from the main checkout, when a mirrored path isn't
 selected in the main checkout or the worktree, and when a mirrored path is
-also an encrypted (sensitive) path.
+also an encrypted (sensitive) path. A repository or worktree inside a
+mirrored folder is held and reported as a conflict: no file goes into or out
+of it, and the other files sync.
 
 ### Command
 

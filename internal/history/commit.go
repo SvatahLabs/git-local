@@ -76,6 +76,11 @@ func CommitScoped(ctx context.Context, r *gitexec.Runner, cwd, message, writer s
 func commitWithOptions(ctx context.Context, r *gitexec.Runner, cwd, message, writer string, requested []string, f fault) (result Result, err error) {
 	start := r.SubprocessCount()
 	defer func() { result.Subprocesses = r.SubprocessCount() - start }()
+	defer func() {
+		if nested := new(selection.NestedError); errors.As(err, &nested) {
+			err = fmt.Errorf("nothing was saved: %w", err)
+		}
+	}()
 	if err = ValidateMessage(message); err != nil {
 		return result, err
 	}

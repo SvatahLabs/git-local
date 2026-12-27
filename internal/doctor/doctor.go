@@ -170,6 +170,8 @@ func Run(ctx context.Context, r *gitexec.Runner, cwd string) (Report, error) {
 		}
 		if d.IgnoreErr != nil && d.IgnoreOutdated {
 			result.add("selection and ignores", "error", d.IgnoreErr.Error(), "Run git local init to rewrite the managed ignore block an earlier release wrote.")
+		} else if nested := new(selection.NestedError); errors.As(d.IgnoreErr, &nested) {
+			result.add("selection and ignores", "error", d.IgnoreErr.Error(), "Nothing is saved until then. Run "+nested.Command()+"; if git status then lists the folder, add it to .gitignore or .git/info/exclude.")
 		} else if d.IgnoreErr != nil {
 			result.add("selection and ignores", "error", d.IgnoreErr.Error(), "Resolve selected path conflicts or overriding Git ignore rules before the next mutation.")
 		} else {

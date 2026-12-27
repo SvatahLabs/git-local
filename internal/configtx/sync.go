@@ -283,7 +283,8 @@ func carried(name string) bool {
 // listRole adds the regular files under role e that selected accepts to out,
 // to odd every other entry that isn't a folder (a symbolic link, a special
 // file) and a role root of the wrong kind, and to copies the conflict copies;
-// odd and copies may be nil.
+// odd and copies may be nil. A folder that is a repository or a worktree is
+// odd as a whole: its files, .git included, belong to that repository.
 func listRole(ctx context.Context, d *storage.Dir, e roles.Entry, selected func(string) bool, out, odd, copies map[string]bool) error {
 	mark := func(p string) {
 		if odd != nil && selected(p) {
@@ -301,6 +302,10 @@ func listRole(ctx context.Context, d *storage.Dir, e roles.Entry, selected func(
 		}
 		if err != nil {
 			return err
+		}
+		if selection.HasGitMetadata(entries) {
+			mark(p)
+			return nil
 		}
 		for _, entry := range entries {
 			child := path.Join(p, entry.Name())
@@ -831,8 +836,16 @@ func (s *session) owedCopies(setup *syncSetup, label string, mainCopies, wtOdd m
 	return out, held, nil
 }
 
+// oddReason says why sync can't carry q, which listRole found odd.
+func oddReason(d *storage.Dir, q, side string) string {
+	if info, err := d.Lstat(q); err == nil && info.IsDir() {
+		return fmt.Sprintf("%s is a Git repository or worktree in the %s; sync doesn't carry files into or out of it", q, side)
+	}
+	return fmt.Sprintf("%s is a symbolic link or special file in the %s; sync carries regular files only", q, side)
+}
+
 // blockedPaths finds the paths sync can't carry, with the reason: a symbolic
-// link or special file at the path or a folder above it, a file in one
+// link, special file or repository at the path or a folder above it, a file in one
 // checkout where the other has a folder, and, on a case-insensitive file
 // system, names that differ only in case. Applying a write to any of them
 // would fail halfway or lose a file.
@@ -863,7 +876,7 @@ func (s *session) blockedPaths(setup *syncSetup, paths []string, mainFiles, wtFi
 			for q := path.Dir(p); q != "." && q != "/"; q = path.Dir(q) {
 				for _, side := range sides {
 					if side.odd[q] && blocked[p] == "" {
-						blocked[p] = fmt.Sprintf("%s is a symbolic link or special file in the %s; sync carries regular files only", q, side.name)
+						blocked[p] = oddReason(side.d, q, side.name)
 					}
 				}
 			}
@@ -873,7 +886,7 @@ func (s *session) blockedPaths(setup *syncSetup, paths []string, mainFiles, wtFi
 		for q := p; why == "" && q != "." && q != "/"; q = path.Dir(q) {
 			for _, side := range sides {
 				if side.odd[q] {
-					why = fmt.Sprintf("%s is a symbolic link or special file in the %s; sync carries regular files only", q, side.name)
+					why = oddReason(side.d, q, side.name)
 					break
 				}
 			}

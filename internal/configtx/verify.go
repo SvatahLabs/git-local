@@ -127,6 +127,9 @@ func (s *session) verify(ctx context.Context, target string, next selection.Stat
 			}
 			return warnings, &validationError{err}
 		}
+		if skipped := selection.SkippedWarning(at.root, plan.Worktrees); skipped != "" {
+			warnings = append(warnings, skipped)
+		}
 		paths := map[string]bool{}
 		for _, entry := range plan.Entries {
 			paths[entry.Path] = true

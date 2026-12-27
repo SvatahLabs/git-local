@@ -10,6 +10,20 @@ rebuilt distributable always gets a new patch version.
 - The agent-context commands (`role`, `sync`, `run`, `context`) are no
   longer experimental: their `--help` and the documentation drop the label.
   The known limitations listed for 1.1.0 still apply.
+- The error for a repository inside a selected folder says that nothing was
+  saved and names the `git local untrack` command that takes the folder out
+  of the selection; `doctor` gives the same command.
+
+### Fixed
+
+- A linked worktree of the same repository inside a selected folder, such as
+  one in `.claude/worktrees/` with `.claude` selected, stopped every snapshot,
+  also in the repository's other worktrees. It is now skipped with a warning.
+  Restore never writes into it or deletes from it. Other repositories inside a
+  selected folder are still refused.
+- A repository or worktree inside a mirrored folder made every
+  `git local sync` fail. Sync now holds that folder, reports it as a conflict
+  and carries the rest.
 
 ## 1.1.0 (2026-11-29)
 

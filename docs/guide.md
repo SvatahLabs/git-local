@@ -318,6 +318,30 @@ directory costs about L×L+21×L bytes for a name of length L that differs from
 its siblings near its start, so roughly fifty sixty-character names, or three
 255-character names, can be untracked in one directory; beyond that `untrack`
 fails with "managed ignore rules exceed the size limit".
+### Worktrees and repositories inside a selected folder
+
+Some tools keep linked worktrees inside the checkout, such as
+`.claude/worktrees/`. When you select a folder above them (`.claude`), git-local
+skips every linked worktree of the same repository and warns, naming it;
+everything else in the folder is saved. A restore never writes into one or
+deletes from it. The skipped folder stays ignored in this checkout. A worktree
+counts only while Git's registration and the worktree's `.git` file name each
+other, so one that was moved without `git worktree move` or `git worktree
+repair` doesn't.
+
+Any other repository inside a selected folder (a clone, a submodule, a bare
+repository, a worktree of another repository) stops the snapshot, and nothing
+is saved until you take it out of the selection. The error names the command:
+
+```sh
+git local untrack .claude/worktrees
+```
+
+Its files and the saved history stay. git-local then no longer ignores that
+folder: if `git status` lists it, add it to `.gitignore` or to your own lines in
+`.git/info/exclude`. The same command also ends the warning about skipped
+worktrees.
+
 ## Commit and push guards
 
 `git add -f` can bypass that ignore rule. Run `git local hook install` to add

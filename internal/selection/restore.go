@@ -15,7 +15,7 @@ func (e *Engine) CheckRestorePath(path string) error { return e.CheckRestorePath
 // directory once, so checking every file of a large directory doesn't cost a
 // read of that directory per file.
 func (e *Engine) CheckRestorePaths(paths []string) error {
-	c := restoreCheck{e: e, infos: map[string]os.FileInfo{}, entries: map[string][]os.DirEntry{}, aliases: map[string]map[string][]string{}, nested: map[string]error{}}
+	c := restoreCheck{e: e, infos: map[string]os.FileInfo{}, entries: map[string][]os.DirEntry{}, aliases: map[string]map[string][]string{}, nested: map[string]*NestedError{}}
 	for _, path := range paths {
 		if err := c.check(path); err != nil {
 			return err
@@ -30,7 +30,7 @@ type restoreCheck struct {
 	infos   map[string]os.FileInfo // nil when absent
 	entries map[string][]os.DirEntry
 	aliases map[string]map[string][]string
-	nested  map[string]error
+	nested  map[string]*NestedError
 }
 
 func (c *restoreCheck) lstat(name string) (os.FileInfo, error) {
@@ -101,7 +101,7 @@ func (c *restoreCheck) check(path string) error {
 			if err != nil {
 				return err
 			}
-			nested = nestedRepository(parent, entries)
+			nested = c.e.nested(parent, entries)
 			c.nested[parent] = nested
 		}
 		if nested != nil {
