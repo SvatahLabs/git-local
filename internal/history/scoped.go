@@ -66,32 +66,6 @@ func inScope(scope []string, path string) bool {
 	return false
 }
 
-func scopeEntries(entries []selection.Entry, scope []string) []selection.Entry {
-	if scope == nil {
-		return entries
-	}
-	result := []selection.Entry{}
-	for _, entry := range entries {
-		if inScope(scope, entry.Path) {
-			result = append(result, entry)
-		}
-	}
-	return result
-}
-
-func scopeMissing(rules []selection.Rule, scope []string) []selection.Rule {
-	if scope == nil {
-		return rules
-	}
-	result := []selection.Rule{}
-	for _, rule := range rules {
-		if inScope(scope, rule.Path) {
-			result = append(result, rule)
-		}
-	}
-	return result
-}
-
 func changedPaths(before, after map[string]fileValue) []string {
 	set := map[string]bool{}
 	for path, old := range before {

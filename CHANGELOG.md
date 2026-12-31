@@ -13,9 +13,17 @@ rebuilt distributable always gets a new patch version.
 - The error for a repository inside a selected folder says that nothing was
   saved and names the `git local untrack` command that takes the folder out
   of the selection; `doctor` gives the same command.
+- `git local commit -- <paths...>` refuses a path spelled differently than on
+  disk (`Notes` for `notes`, on a file system that ignores case). It used to
+  report success without saving the file.
 
 ### Fixed
 
+- A problem in one selected folder, or in another worktree's selection, made
+  `git local commit -- <paths...>` fail for paths that had nothing to do with
+  it. It is now a warning, and only a problem with the named paths is an
+  error. Such a commit also scans the whole selection once instead of up to
+  four times. A commit without paths still fails.
 - A linked worktree of the same repository inside a selected folder, such as
   one in `.claude/worktrees/` with `.claude` selected, stopped every snapshot,
   also in the repository's other worktrees. It is now skipped with a warning.

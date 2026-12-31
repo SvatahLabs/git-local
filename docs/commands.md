@@ -76,7 +76,11 @@ selected content does not create a new local snapshot.
 
 `commit -- <paths...>` resolves literal paths relative to the invocation
 directory. Each path must be within the current selection; a directory path
-includes its selected descendants. The snapshot retains previously saved bytes
+includes its selected descendants. Write a path as a directory listing shows it;
+another spelling is refused. Only a problem with these paths stops the commit.
+One elsewhere in the selection, or in another worktree's, such as a nested
+repository, is printed as a warning; a commit without paths fails until it is
+fixed. The snapshot retains previously saved bytes
 outside the requested paths, even when those working files have newer unsaved
 edits. Deletions within the scope are recorded. Adding a new selection can be
 recorded without capturing its out-of-scope file bytes; saved files that are
