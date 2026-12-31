@@ -170,11 +170,17 @@ func (e *Engine) Validate(ctx context.Context, s State) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
+	return e.scan(ctx, n, n, nil)
+}
+
+// scan walks the rules of part, which is n itself or the part of it that
+// ValidateScope looks at. Rules in absent are known not to exist.
+func (e *Engine) scan(ctx context.Context, n, part State, absent map[string]bool) (Plan, error) {
 	owner, err := InspectOwnership(ctx, e.git, e.root, e.admin)
 	if err != nil {
 		return Plan{}, err
 	}
-	if err = owner.Check(n); err != nil {
+	if err = owner.Check(part); err != nil {
 		return Plan{}, err
 	}
 	plan := Plan{State: n, Entries: []Entry{}, Missing: []Rule{}, Ownership: owner}
@@ -189,9 +195,13 @@ func (e *Engine) Validate(ctx context.Context, s State) (Plan, error) {
 			return Plan{}, err
 		}
 	}
-	for _, r := range n.Include {
+	for _, r := range part.Include {
 		if err = ctx.Err(); err != nil {
 			return Plan{}, err
+		}
+		if absent[r.Path] {
+			plan.Missing = append(plan.Missing, r)
+			continue
 		}
 		if err = e.boundaries(r.Path); err != nil {
 			return Plan{}, err

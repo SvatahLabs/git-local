@@ -13,6 +13,17 @@ import (
 // WithSelection holds the common mutation lock through capture and publication.
 // recheck detects edits to every configuration input and verifies current ignores.
 func WithSelection(ctx context.Context, r *gitexec.Runner, cwd string, fn func(workspace.Context, selection.State, func() error) error) ([]string, error) {
+	return withSelection(ctx, r, cwd, nil, fn)
+}
+
+// WithScope is WithSelection for an operation on the selected paths that scope
+// returns. Only a problem with those paths is an error; one anywhere else in
+// the selections of the repository's workspaces is returned as a warning.
+func WithScope(ctx context.Context, r *gitexec.Runner, cwd string, scope func(workspace.Context, selection.State) ([]string, error), fn func(workspace.Context, selection.State, func() error) error) ([]string, error) {
+	return withSelection(ctx, r, cwd, scope, fn)
+}
+
+func withSelection(ctx context.Context, r *gitexec.Runner, cwd string, scope func(workspace.Context, selection.State) ([]string, error), fn func(workspace.Context, selection.State, func() error) error) ([]string, error) {
 	s, err := open(ctx, r, cwd)
 	if err != nil {
 		return nil, err
@@ -49,7 +60,18 @@ func WithSelection(ctx context.Context, r *gitexec.Runner, cwd string, fn func(w
 	if _, err = exclude.UserBytes(before.Data, patterns, alternates...); err != nil {
 		return nil, err
 	}
-	warnings, err := s.verify(ctx, s.w.WorkspaceID, state, false)
+	check := func() ([]string, error) { return s.verify(ctx, s.w.WorkspaceID, state, false) }
+	var paths []string
+	if scope != nil {
+		if paths, err = scope(*s.w, state); err != nil {
+			return nil, err
+		}
+		check = func() ([]string, error) { return nil, s.verifyScope(ctx, state, paths) }
+	}
+	warnings, err := check()
+	if err == nil && scope != nil {
+		warnings, err = s.verifyOutside(ctx, state)
+	}
 	if err != nil {
 		return warnings, err
 	}
@@ -81,7 +103,7 @@ func WithSelection(ctx context.Context, r *gitexec.Runner, cwd string, fn func(w
 		if len(pending) > 0 {
 			return s.pendingError(pending[0])
 		}
-		more, e := s.verify(ctx, s.w.WorkspaceID, state, false)
+		more, e := check()
 		warnings = append(warnings, more...)
 		return e
 	}

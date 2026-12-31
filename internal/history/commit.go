@@ -87,7 +87,22 @@ func commitWithOptions(ctx context.Context, r *gitexec.Runner, cwd, message, wri
 	if err = ValidateWriter(writer); err != nil {
 		return result, err
 	}
-	result.Warnings, err = configtx.WithSelection(ctx, r, cwd, func(w workspace.Context, state selection.State, recheck func() error) error {
+	var scope []string
+	with := configtx.WithSelection
+	if requested != nil {
+		with = func(ctx context.Context, r *gitexec.Runner, cwd string, fn func(workspace.Context, selection.State, func() error) error) ([]string, error) {
+			return configtx.WithScope(ctx, r, cwd, func(w workspace.Context, state selection.State) ([]string, error) {
+				engine, e := selection.New(r, w.Root, w.Admin)
+				if e != nil {
+					return nil, e
+				}
+				defer engine.Close()
+				scope, e = normalizeScope(engine, cwd, state, requested)
+				return scope, e
+			}, fn)
+		}
+	}
+	result.Warnings, err = with(ctx, r, cwd, func(w workspace.Context, state selection.State, recheck func() error) error {
 		result.store = w.Store
 		secure, e := loadSecure(w)
 		if e != nil {
@@ -135,14 +150,13 @@ func commitWithOptions(ctx context.Context, r *gitexec.Runner, cwd, message, wri
 			return e
 		}
 		defer engine.Close()
-		var scope []string
-		if requested != nil {
-			scope, e = normalizeScope(engine, cwd, state, requested)
-			if e != nil {
-				return e
+		validate := func() (selection.Plan, error) {
+			if scope == nil {
+				return engine.Validate(ctx, state)
 			}
+			return engine.ValidateScope(ctx, state, scope)
 		}
-		plan, e := engine.Validate(ctx, state)
+		plan, e := validate()
 		if e != nil {
 			return e
 		}
@@ -170,7 +184,7 @@ func commitWithOptions(ctx context.Context, r *gitexec.Runner, cwd, message, wri
 				}
 			}
 		}
-		entries := scopeEntries(plan.Entries, scope)
+		entries := plan.Entries
 		// A path that falls under a sensitive rule only by spelling or kind
 		// (a policy from an earlier release) would be saved as plaintext.
 		for _, entry := range entries {
@@ -391,11 +405,11 @@ func commitWithOptions(ctx context.Context, r *gitexec.Runner, cwd, message, wri
 			if err := recheck(); err != nil {
 				return err
 			}
-			now, err := engine.Validate(ctx, state)
+			now, err := validate()
 			if err != nil {
 				return err
 			}
-			if !reflect.DeepEqual(scopeEntries(plan.Entries, scope), scopeEntries(now.Entries, scope)) || !reflect.DeepEqual(scopeMissing(plan.Missing, scope), scopeMissing(now.Missing, scope)) || scope == nil && !reflect.DeepEqual(plan.Directories, now.Directories) {
+			if !reflect.DeepEqual(plan.Entries, now.Entries) || !reflect.DeepEqual(plan.Missing, now.Missing) || scope == nil && !reflect.DeepEqual(plan.Directories, now.Directories) {
 				return fmt.Errorf("%w: selected paths changed during capture", storage.ErrConflict)
 			}
 			for path, observation := range observations {
